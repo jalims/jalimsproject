@@ -464,7 +464,6 @@ export default function CatalogPage() {
       <div className="admin-shell">
         <PageHeader
           level={1}
-          eyebrow="Catalogue"
           title="Produits"
           description="Recherchez, filtrez et gérez les produits du catalogue."
           actions={(

@@ -112,7 +112,6 @@ export default function AdminComponentsPage() {
       <div className="admin-shell">
         <PageHeader
           level={1}
-          eyebrow="Bibliothèque admin"
           title="Validation des composants"
           description="Page temporaire pour comparer les états, variantes et comportements avant intégration aux écrans."
           actions={(

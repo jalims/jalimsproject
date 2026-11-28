@@ -286,7 +286,7 @@ export default function AdminHomepageSettingsPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Accueil de la boutique" description="Chargement des réglages…" eyebrow="JALIMS · ESPACE ADMIN" />
+          <PageHeader title="Accueil de la boutique" description="Chargement des réglages…" />
           <Card title="Éditeur de l’accueil"><Skeleton variant="rect" width="100%" height={280} /></Card>
         </div>
       </main>
@@ -317,7 +317,6 @@ export default function AdminHomepageSettingsPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ESPACE ADMIN"
           title="Accueil de la boutique"
           description="Modifiez chaque section, vérifiez l’aperçu, puis enregistrez."
           actions={(

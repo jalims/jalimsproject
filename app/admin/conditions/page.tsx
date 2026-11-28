@@ -193,7 +193,7 @@ export default function AdminConditionsPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Conditions générales" description="Chargement du brouillon et de l’historique…" eyebrow="JALIMS · ADMINISTRATION" />
+          <PageHeader title="Conditions générales" description="Chargement du brouillon et de l’historique…" />
           <Card title="Éditeur des conditions"><Skeleton variant="rect" width="100%" height={280} /></Card>
           <Card title="Historique"><Skeleton variant="rect" width="100%" height={120} /></Card>
         </div>
@@ -225,7 +225,7 @@ export default function AdminConditionsPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Conditions générales" description="Modifiez le brouillon puis publiez une nouvelle version." eyebrow="JALIMS · ADMINISTRATION" />
+          <PageHeader title="Conditions générales" description="Modifiez le brouillon puis publiez une nouvelle version." />
           <Card title="Impossible de charger les conditions">
             <EmptyState
               title="Le brouillon et l’historique n’ont pas été chargés"
@@ -242,7 +242,6 @@ export default function AdminConditionsPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ADMINISTRATION"
           title="Conditions générales"
           description="Modifiez le brouillon puis publiez une nouvelle version."
           actions={<Link className="admin-catalog-link" href="/conditions">Voir la page publique →</Link>}

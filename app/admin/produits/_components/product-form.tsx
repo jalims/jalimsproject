@@ -882,7 +882,6 @@ export default function ProductForm({ productId }: { productId?: string }) {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="Catalogue produits"
           title={editingId ? 'Modifier le produit' : 'Nouveau produit'}
           description="Renseignez les informations, les prix, le stock, les variantes et les photos."
           actions={(

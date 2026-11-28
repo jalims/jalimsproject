@@ -241,7 +241,6 @@ export default function AdminDemandesPage() {
         <PageHeader
           title="Demandes produit"
           description="Produits recherchés ou demandés par les clients. Répondez sur WhatsApp sous 24h."
-          eyebrow="JALIMS · DEMANDES"
         />
 
         <Card

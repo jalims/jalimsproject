@@ -824,7 +824,7 @@ function AdminOrdersPageContent() {
   if (sessionLoading || checking) {
     return (
       <main className="admin-page" aria-busy="true">
-        <PageHeader level={1} eyebrow="Ventes" title="Commandes" />
+        <PageHeader level={1} title="Commandes" />
         <Skeleton variant="rect" width="100%" height={180} />
         <Skeleton variant="rect" width="100%" height={320} />
       </main>
@@ -854,7 +854,6 @@ function AdminOrdersPageContent() {
       <div className="admin-shell">
         <PageHeader
           level={1}
-          eyebrow="Ventes"
           title="Commandes"
           description="Retrouvez et suivez les commandes récentes."
           actions={<Button variant="outline" onClick={() => router.push('/admin/produits')}>Gestion des produits</Button>}
@@ -1339,7 +1338,7 @@ export default function AdminOrdersPage() {
   return (
     <Suspense fallback={(
       <main className="admin-page" aria-busy="true">
-        <PageHeader level={1} eyebrow="Ventes" title="Commandes" />
+        <PageHeader level={1} title="Commandes" />
         <Skeleton variant="rect" width="100%" height={180} />
       </main>
     )}>

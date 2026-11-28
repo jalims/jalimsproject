@@ -56,7 +56,7 @@ function ClientsLoadingFallback() {
   return (
     <main className="admin-page">
       <div className="admin-shell">
-        <PageHeader title="Clients" description="Chargement des comptes clients…" eyebrow="JALIMS · ESPACE ADMIN" />
+        <PageHeader title="Clients" description="Chargement des comptes clients…" />
         <Card><Skeleton variant="rect" width="100%" height={180} /></Card>
       </div>
     </main>
@@ -252,7 +252,6 @@ function AdminClientsPageContent({ initialSearch }: { initialSearch: string }) {
         <PageHeader
           title="Clients"
           description="Consultez les comptes et accueillez vos nouveaux clients."
-          eyebrow="JALIMS · ESPACE ADMIN"
           actions={(
             <Button variant="outline" onClick={() => void exportCsv()} loading={exporting}>
               Exporter en CSV

@@ -125,7 +125,6 @@ export default function AdminPickupPointsPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ADMINISTRATION"
           title="Points de retrait"
           description="Les points actifs sont proposés au moment de la commande."
           actions={!listLoading && !listError

@@ -202,7 +202,7 @@ export default function AdminTeamPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Équipe" description="Vérification de l’accès…" eyebrow="JALIMS · ADMINISTRATION" />
+          <PageHeader title="Équipe" description="Vérification de l’accès…" />
           <Card title="Chargement des membres"><Skeleton variant="rect" width="100%" height={96} /></Card>
         </div>
       </main>
@@ -233,7 +233,6 @@ export default function AdminTeamPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ADMINISTRATION"
           title="Équipe"
           description="Gérez les accès à l’espace d’administration."
         />

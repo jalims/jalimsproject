@@ -188,7 +188,6 @@ export default function AdminPartnersPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ADMINISTRATION"
           title="Partenaires"
           description="Gérez les partenaires chargés des livraisons locales."
           actions={!listLoading && !listError

@@ -147,7 +147,7 @@ export default function AdminSettingsPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Paramètres" description="Chargement des paramètres…" eyebrow="JALIMS · ADMINISTRATION" />
+          <PageHeader title="Paramètres" description="Chargement des paramètres…" />
           <Card title="Chargement des paramètres"><Skeleton variant="rect" width="100%" height={280} /></Card>
         </div>
       </main>
@@ -170,7 +170,6 @@ export default function AdminSettingsPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ADMINISTRATION"
           title="Paramètres"
           description="Paramètres de calcul du prix des produits importés (origine Chine). Les produits locaux ne sont pas impactés."
         />

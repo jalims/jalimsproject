@@ -219,7 +219,7 @@ export default function AdminMessagesPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Messages clients" description="Chargement des réglages…" eyebrow="JALIMS · ADMINISTRATION" />
+          <PageHeader title="Messages clients" description="Chargement des réglages…" />
           <Card title="Réglages et modèles"><Skeleton variant="rect" width="100%" height={280} /></Card>
         </div>
       </main>
@@ -248,7 +248,7 @@ export default function AdminMessagesPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Messages clients" description="Modèles e-mail et réglages de suivi des commandes." eyebrow="JALIMS · ADMINISTRATION" />
+          <PageHeader title="Messages clients" description="Modèles e-mail et réglages de suivi des commandes." />
           <Card title="Impossible de charger les messages">
             <EmptyState
               title="Les réglages et modèles n’ont pas été chargés"
@@ -268,7 +268,6 @@ export default function AdminMessagesPage() {
     <main className="admin-page">
       <div className="admin-shell">
         <PageHeader
-          eyebrow="JALIMS · ADMINISTRATION"
           title="Messages clients"
           description="Modèles e-mail et coordonnées utilisées pour le suivi des commandes."
           actions={(

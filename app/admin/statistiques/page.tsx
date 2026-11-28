@@ -391,7 +391,6 @@ export default function AdminStatisticsPage() {
         <PageHeader
           title="Statistiques"
           description="Suivez les ventes, les commandes et les comptes clients."
-          eyebrow="JALIMS · ESPACE ADMIN"
           actions={(
             <Tabs
               id="statistics-period-tabs"

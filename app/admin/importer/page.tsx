@@ -888,7 +888,7 @@ export default function ProductImportPage() {
     return (
       <main className="admin-page">
         <div className="admin-shell">
-          <PageHeader title="Importer des produits" description="Vérification de l’accès administrateur…" eyebrow="JALIMS · ESPACE ADMIN" />
+          <PageHeader title="Importer des produits" description="Vérification de l’accès administrateur…" />
           <Card title="Chargement de l’import"><Skeleton variant="rect" width="100%" height={180} /></Card>
         </div>
       </main>
@@ -944,7 +944,6 @@ export default function ProductImportPage() {
         <PageHeader
           title="Importer des produits"
           description="Importez votre fichier produit et vos photos ensemble ou en deux temps."
-          eyebrow="JALIMS · ESPACE ADMIN"
           actions={adminEmail ? <Badge variant="neutral">{adminEmail}</Badge> : undefined}
         />
 
