@@ -2,12 +2,15 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
-import { canAccessAdminPath, getStaffRoleForUser, type StaffRole } from '../../../lib/admin-staff-client'
+import { Suspense, useEffect, useMemo, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { canAccessAdminPath, type StaffRole } from '../../../lib/admin-staff-client'
 import { isOrderMessageTemplateKey, ORDER_MESSAGE_TEMPLATE_KEYS, type OrderMessageTemplateKey } from '../../../lib/order-messages'
-import { importOrderStatusOptions, localOrderStatusOptions } from '../../../lib/order-tracking'
+import { getOrderStatusLabel, importOrderStatusOptions, localOrderStatusOptions } from '../../../lib/order-tracking'
 import { logClientError } from '../../../lib/user-facing-errors'
 import { supabase } from '../../../lib/supabase'
+import { useAdminSession } from '../admin-session-provider'
+import { Badge, Button, Card, ConfirmDialog, EmptyState, PageHeader, Pagination, SearchInput, Select, Skeleton, useToast, type BadgeVariant } from '../_components'
 
 type SupplierCost = { purchase_price: number | null; currency: 'FCFA' | 'CNY' | null }
 type AdminOrder = {
@@ -117,6 +120,21 @@ const partnerNotificationStatuses = new Set<string>(localOrderStatusOptions
   .map(([status]) => status)
   .filter((status) => status !== 'pending_payment' && status !== 'cancelled'))
 
+const orderStatusFilterOptions = [
+  ...localOrderStatusOptions.map(([status]) => ({ origin: 'local' as const, status })),
+  ...importOrderStatusOptions.map(([status]) => ({ origin: 'import' as const, status })),
+]
+
+const ordersPageSize = 10
+
+function getOrderBadgeVariant(status: string): BadgeVariant {
+  if (status === 'pending_payment') return 'warning'
+  if (status === 'cancelled') return 'danger'
+  if (status === 'récupéré') return 'success'
+  if (status === 'payé') return 'info'
+  return 'neutral'
+}
+
 async function readApiBody(response: Response): Promise<Record<string, unknown>> {
   const body: unknown = await response.json()
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
@@ -177,7 +195,12 @@ async function updateOrderStatus(orderId: string, status: string) {
   }
 }
 
-export default function AdminOrdersPage() {
+function AdminOrdersPageContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const globalQuery = searchParams.get('q') ?? ''
+  const { userId, role, loading: sessionLoading } = useAdminSession()
+  const { toast } = useToast()
   const [checking, setChecking] = useState(true)
   const [authorized, setAuthorized] = useState(false)
   const [hasSession, setHasSession] = useState(false)
@@ -187,6 +210,7 @@ export default function AdminOrdersPage() {
   const [errorMessage, setErrorMessage] = useState('')
   const [savingId, setSavingId] = useState('')
   const [pendingStatus, setPendingStatus] = useState<PendingStatus | null>(null)
+  const [pendingPartnerNotification, setPendingPartnerNotification] = useState<{ order: AdminOrder; resend: boolean } | null>(null)
   const [composerOrderId, setComposerOrderId] = useState('')
   const [templateKey, setTemplateKey] = useState<OrderMessageTemplateKey>('commande_confirmee')
   const [extraVariables, setExtraVariables] = useState<Record<string, string>>({})
@@ -202,6 +226,67 @@ export default function AdminOrdersPage() {
   const [supplierCostsLoadError, setSupplierCostsLoadError] = useState(false)
   const [supplierCostDrafts, setSupplierCostDrafts] = useState<Record<string, { price: string; currency: 'FCFA' | 'CNY' }>>({})
   const [savingSupplierCostProductId, setSavingSupplierCostProductId] = useState('')
+  const [searchState, setSearchState] = useState({ query: globalQuery, value: globalQuery })
+  const [originFilter, setOriginFilter] = useState<'all' | 'local' | 'import'>('all')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [periodFilter, setPeriodFilter] = useState<'all' | '7' | '30' | '90'>('all')
+  const [pageState, setPageState] = useState({ query: globalQuery, page: 1 })
+  const searchValue = searchState.query === globalQuery ? searchState.value : globalQuery
+  const page = pageState.query === globalQuery ? pageState.page : 1
+
+  const availableStatusOptions = orderStatusFilterOptions.filter((option) => (
+    originFilter === 'all' || option.origin === originFilter
+  ))
+  const filteredOrders = useMemo(() => {
+    const query = searchValue.trim().toLocaleLowerCase('fr-FR')
+    const periodDays = periodFilter === 'all' ? null : Number(periodFilter)
+    const minCreatedAt = periodDays === null || now === 0
+      ? null
+      : now - periodDays * 24 * 60 * 60 * 1000
+
+    return orders.filter((order) => {
+      if (originFilter !== 'all' && order.origin !== originFilter) return false
+      if (statusFilter !== 'all' && `${order.origin}|${order.status}` !== statusFilter) return false
+      if (minCreatedAt !== null) {
+        const createdAt = Date.parse(order.created_at)
+        if (!Number.isFinite(createdAt) || createdAt < minCreatedAt) return false
+      }
+      if (!query) return true
+
+      return [
+        order.jalims_code,
+        order.products?.name,
+        order.customer_name,
+        order.customer_phone,
+        order.pickup_points?.name,
+        order.pickup_points?.city,
+      ].some((value) => value?.toLocaleLowerCase('fr-FR').includes(query))
+    })
+  }, [now, orders, originFilter, periodFilter, searchValue, statusFilter])
+  const pageCount = Math.max(1, Math.ceil(filteredOrders.length / ordersPageSize))
+  const currentPage = Math.min(page, pageCount)
+  const visibleOrders = filteredOrders.slice(
+    (currentPage - 1) * ordersPageSize,
+    currentPage * ordersPageSize,
+  )
+  const pendingStatusOrder = pendingStatus
+    ? orders.find((order) => order.id === pendingStatus.orderId) ?? null
+    : null
+  const canSendStatusMessage = Boolean(
+    pendingStatus
+    && pendingStatusOrder
+    && pendingStatusOrder.origin === 'import'
+    && isPaidOrder(pendingStatusOrder)
+    && ['en_transit', 'prête_a_retirer'].includes(pendingStatus.status),
+  )
+
+  function resetPage() {
+    setPageState({ query: globalQuery, page: 1 })
+  }
+
+  function changePage(nextPage: number) {
+    setPageState({ query: globalQuery, page: nextPage })
+  }
 
   useEffect(() => {
     const initialUpdate = window.setTimeout(() => setNow(Date.now()), 0)
@@ -213,11 +298,10 @@ export default function AdminOrdersPage() {
   }, [])
 
   useEffect(() => {
+    if (sessionLoading) return
     let active = true
     async function load() {
-      const { data: userData, error: authError } = await supabase.auth.getUser()
-      if (!active) return
-      if (authError || !userData.user) {
+      if (!userId) {
         setHasSession(false)
         setStaffRole(null)
         setAuthorized(false)
@@ -225,8 +309,6 @@ export default function AdminOrdersPage() {
         return
       }
       setHasSession(true)
-      const role = await getStaffRoleForUser(userData.user)
-      if (!active) return
       setStaffRole(role)
       if (!canAccessAdminPath(role, '/admin/commandes')) {
         setAuthorized(false)
@@ -349,7 +431,7 @@ export default function AdminOrdersPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [role, sessionLoading, userId])
 
   function supplierCostToFcfa(cost: SupplierCost | undefined, rate: number | null | undefined) {
     if (!cost || cost.purchase_price == null || !Number.isFinite(cost.purchase_price)) return null
@@ -366,6 +448,11 @@ export default function AdminOrdersPage() {
     const price = raw === '' ? null : Number(raw)
     if (price !== null && (!Number.isFinite(price) || price < 0)) {
       setMessageFeedback({ orderId: '', text: 'Le prix d’achat fournisseur doit être un nombre positif ou vide.', error: true })
+      toast({
+        title: 'Prix invalide',
+        description: 'Le prix d’achat fournisseur doit être un nombre positif ou vide.',
+        variant: 'danger',
+      })
       return
     }
     setSavingSupplierCostProductId(productId)
@@ -387,9 +474,15 @@ export default function AdminOrdersPage() {
         [productId]: price === null ? { purchase_price: null, currency: null } : { purchase_price: price, currency: draft.currency },
       }))
       setMessageFeedback({ orderId: '', text: 'Prix d’achat fournisseur enregistré.', error: false })
+      toast({ title: 'Prix fournisseur enregistré', variant: 'success' })
     } catch (error) {
       logClientError('Admin order supplier cost save failed', error)
       setMessageFeedback({ orderId: '', text: 'Le prix d’achat fournisseur n’a pas pu être enregistré.', error: true })
+      toast({
+        title: 'Enregistrement impossible',
+        description: 'Le prix d’achat fournisseur n’a pas pu être enregistré.',
+        variant: 'danger',
+      })
     } finally {
       setSavingSupplierCostProductId('')
     }
@@ -404,6 +497,11 @@ export default function AdminOrdersPage() {
     if (error) {
       logClientError('Admin order message history refresh failed', error)
       setErrorMessage('Le message a été traité, mais son historique n’a pas pu être actualisé.')
+      toast({
+        title: 'Historique non actualisé',
+        description: 'Le message a été traité, mais son historique n’a pas pu être actualisé.',
+        variant: 'danger',
+      })
       return
     }
 
@@ -414,15 +512,15 @@ export default function AdminOrdersPage() {
   }
 
   async function notifyPartner(order: AdminOrder, resend = false) {
-      if (resend && !window.confirm(`Renvoyer le message WhatsApp pour la commande ${order.jalims_code} ?`)) return
-
       const newTab = window.open('about:blank', '_blank')
       if (!newTab) {
+        const text = 'Autorisez les fenêtres pop-up pour ouvrir WhatsApp, puis réessayez.'
         setPartnerNotificationFeedback({
           orderId: order.id,
-          text: 'Autorisez les fenêtres pop-up pour ouvrir WhatsApp, puis réessayez.',
+          text,
           error: true,
         })
+        toast({ title: 'Ouverture de WhatsApp bloquée', description: text, variant: 'danger' })
         return
       }
 
@@ -463,17 +561,35 @@ export default function AdminOrdersPage() {
           text: 'WhatsApp est prêt avec le message au partenaire.',
           error: false,
         })
+        toast({ title: 'Message partenaire prêt', description: 'WhatsApp est prêt avec le message au partenaire.', variant: 'success' })
       } catch (error) {
         newTab.close()
         logClientError('Admin partner notification failed', error)
+        const text = error instanceof Error ? error.message : 'Le message du partenaire n’a pas pu être préparé.'
         setPartnerNotificationFeedback({
           orderId: order.id,
-          text: error instanceof Error ? error.message : 'Le message du partenaire n’a pas pu être préparé.',
+          text,
           error: true,
         })
+        toast({ title: 'Notification partenaire impossible', description: text, variant: 'danger' })
       } finally {
         setPartnerNotificationBusyId('')
       }
+  }
+
+  function requestPartnerNotification(order: AdminOrder, resend: boolean) {
+    if (resend) {
+      setPendingPartnerNotification({ order, resend })
+      return
+    }
+    void notifyPartner(order)
+  }
+
+  async function confirmPartnerNotification() {
+    if (!pendingPartnerNotification) return
+    const pending = pendingPartnerNotification
+    await notifyPartner(pending.order, pending.resend)
+    setPendingPartnerNotification(null)
   }
 
   async function updateStatus(orderId: string, status: string) {
@@ -483,32 +599,32 @@ export default function AdminOrdersPage() {
     setSavingId('')
     if (error) {
       logClientError('Admin order status update failed', error)
-      setErrorMessage('Le statut de la commande n’a pas pu être modifié. Vérifiez votre accès administrateur.')
+      const text = 'Le statut de la commande n’a pas pu être modifié. Vérifiez votre accès administrateur.'
+      setErrorMessage(text)
+      toast({ title: 'Modification du statut impossible', description: text, variant: 'danger' })
       return false
     }
     setOrders((current) => current.map((order) => order.id === orderId ? { ...order, status } : order))
+    toast({ title: 'Statut de commande mis à jour', variant: 'success' })
     return true
   }
 
   function chooseStatus(order: AdminOrder, status: string) {
     if (status === order.status) return
-    if (order.origin === 'local') {
-      void updateStatus(order.id, status)
-      return
-    }
-    if (isPaidOrder(order) && ['en_transit', 'prête_a_retirer'].includes(status)) {
-      setPendingStatus({ orderId: order.id, status, sendMessage: true, dateEstimate: '' })
-      setErrorMessage('')
-      return
-    }
-    void updateStatus(order.id, status)
+    const sendMessage = order.origin === 'import'
+      && isPaidOrder(order)
+      && ['en_transit', 'prête_a_retirer'].includes(status)
+    setPendingStatus({ orderId: order.id, status, sendMessage, dateEstimate: '' })
+    setErrorMessage('')
   }
 
   async function confirmStatusChange() {
     if (!pendingStatus) return
     const current = pendingStatus
     if (current.sendMessage && current.status === 'en_transit' && !current.dateEstimate.trim()) {
-      setErrorMessage('Saisissez la date estimée d’arrivée ou décochez l’envoi du message.')
+      const text = 'Saisissez la date estimée d’arrivée ou décochez l’envoi du message.'
+      setErrorMessage(text)
+      toast({ title: 'Date estimée requise', description: text, variant: 'danger' })
       return
     }
 
@@ -532,12 +648,19 @@ export default function AdminOrdersPage() {
         text: [typeof body.message === 'string' ? body.message : 'Message traité.', ...warnings].join(' '),
         error: false,
       })
+      toast({
+        title: 'Message de suivi traité',
+        description: [typeof body.message === 'string' ? body.message : 'Message traité.', ...warnings].join(' '),
+        variant: 'success',
+      })
     } catch (error) {
+      const text = error instanceof Error ? error.message : 'Le statut est enregistré, mais le message n’a pas pu être envoyé.'
       setMessageFeedback({
         orderId: current.orderId,
-        text: error instanceof Error ? error.message : 'Le statut est enregistré, mais le message n’a pas pu être envoyé.',
+        text,
         error: true,
       })
+      toast({ title: 'Envoi du message impossible', description: text, variant: 'danger' })
     }
     await refreshMessageLogs(current.orderId)
   }
@@ -569,11 +692,13 @@ export default function AdminOrdersPage() {
       const warnings = Array.isArray(body.warnings) ? body.warnings.filter((item): item is string => typeof item === 'string') : []
       setPreview({ subject: body.subject, text: body.text, warnings })
     } catch (error) {
+      const text = error instanceof Error ? error.message : 'L’aperçu n’a pas pu être préparé.'
       setMessageFeedback({
         orderId: composerOrderId,
-        text: error instanceof Error ? error.message : 'L’aperçu n’a pas pu être préparé.',
+        text,
         error: true,
       })
+      toast({ title: 'Aperçu impossible', description: text, variant: 'danger' })
     } finally {
       setPreviewing(false)
     }
@@ -596,13 +721,20 @@ export default function AdminOrdersPage() {
         text: [typeof body.message === 'string' ? body.message : 'Le courriel a été traité.', ...warnings].join(' '),
         error: false,
       })
+      toast({
+        title: 'E-mail traité',
+        description: [typeof body.message === 'string' ? body.message : 'Le courriel a été traité.', ...warnings].join(' '),
+        variant: 'success',
+      })
       await refreshMessageLogs(composerOrderId)
     } catch (error) {
+      const text = error instanceof Error ? error.message : 'Le courriel n’a pas pu être envoyé.'
       setMessageFeedback({
         orderId: composerOrderId,
-        text: error instanceof Error ? error.message : 'Le courriel n’a pas pu être envoyé.',
+        text,
         error: true,
       })
+      toast({ title: 'Envoi de l’e-mail impossible', description: text, variant: 'danger' })
       await refreshMessageLogs(composerOrderId)
     } finally {
       setMessageBusy(false)
@@ -634,14 +766,21 @@ export default function AdminOrdersPage() {
         text: ['Message WhatsApp préparé. Il ne sera marqué comme envoyé que si vous l’envoyez dans WhatsApp.', ...warnings].join(' '),
         error: false,
       })
+      toast({
+        title: 'Message WhatsApp préparé',
+        description: 'Il ne sera marqué comme envoyé que si vous l’envoyez dans WhatsApp.',
+        variant: 'success',
+      })
       await refreshMessageLogs(composerOrderId)
     } catch (error) {
       popup?.close()
+      const text = error instanceof Error ? error.message : 'Le message WhatsApp n’a pas pu être préparé.'
       setMessageFeedback({
         orderId: composerOrderId,
-        text: error instanceof Error ? error.message : 'Le message WhatsApp n’a pas pu être préparé.',
+        text,
         error: true,
       })
+      toast({ title: 'Préparation WhatsApp impossible', description: text, variant: 'danger' })
     } finally {
       setMessageBusy(false)
     }
@@ -663,19 +802,35 @@ export default function AdminOrdersPage() {
         text: [typeof body.message === 'string' ? body.message : 'Le courriel a été traité.', ...warnings].join(' '),
         error: false,
       })
+      toast({
+        title: 'Confirmation renvoyée',
+        description: [typeof body.message === 'string' ? body.message : 'Le courriel a été traité.', ...warnings].join(' '),
+        variant: 'success',
+      })
     } catch (error) {
+      const text = error instanceof Error ? error.message : 'Le courriel n’a pas pu être renvoyé.'
       setMessageFeedback({
         orderId,
-        text: error instanceof Error ? error.message : 'Le courriel n’a pas pu être renvoyé.',
+        text,
         error: true,
       })
+      toast({ title: 'Renvoi de la confirmation impossible', description: text, variant: 'danger' })
     } finally {
       setMessageBusy(false)
       await refreshMessageLogs(orderId)
     }
   }
 
-  if (checking) return <main className="admin-page"><div className="admin-state">Vérification de l’accès...</div></main>
+  if (sessionLoading || checking) {
+    return (
+      <main className="admin-page" aria-busy="true">
+        <PageHeader level={1} title="Commandes" />
+        <Skeleton variant="rect" width="100%" height={180} />
+        <Skeleton variant="rect" width="100%" height={320} />
+      </main>
+    )
+  }
+
   if (!hasSession) {
     return (
       <main className="admin-page"><section className="admin-access-state">
@@ -697,27 +852,98 @@ export default function AdminOrdersPage() {
   return (
     <main className="admin-page">
       <div className="admin-shell">
-        <header className="admin-header">
-          <div><p className="eyebrow">JALIMS · ADMINISTRATION</p><h1>Commandes</h1><p>Actualisez le statut après chaque étape du parcours.</p></div>
-          <Link className="admin-catalog-link" href="/admin">Gestion des produits →</Link>
-        </header>
-        <nav className="admin-shortcuts" aria-label="Outils d’administration">
-          <Link className="admin-nav-item" href="/admin">Produits</Link>
-          <Link className="admin-nav-item current" href="/admin/commandes">Commandes</Link>
-          {(staffRole === 'owner' || staffRole === 'admin') && <Link className="admin-nav-item" href="/admin/equipe">Équipe</Link>}
-          {(staffRole === 'owner' || staffRole === 'admin') && <Link className="admin-nav-item" href="/admin/parametres">Paramètres</Link>}
-          <Link className="admin-nav-item" href="/admin/partenaires">Partenaires</Link>
-          <Link className="admin-nav-item" href="/admin/clients">Clients</Link>
-          <Link className="admin-nav-item" href="/admin/statistiques">Statistiques</Link>
-          <Link className="admin-nav-item" href="/admin/messages">Messages</Link>
-          <Link className="admin-nav-item" href="/admin/retraits">Points de retrait</Link>
-        </nav>
+        <PageHeader
+          level={1}
+          title="Commandes"
+          description="Retrouvez et suivez les commandes récentes."
+          actions={<Button variant="outline" onClick={() => router.push('/admin/produits')}>Gestion des produits</Button>}
+        />
+        <Card title="Recherche et filtres" className="admin-ui-orders-filters">
+          <div className="admin-ui-orders-filters-grid">
+            <SearchInput
+              value={searchValue}
+              onChange={(value) => {
+                setSearchState({ query: globalQuery, value })
+                resetPage()
+                if (!value && globalQuery) router.replace('/admin/commandes')
+              }}
+              label="Rechercher une commande"
+              placeholder="Client, code Jalims ou produit"
+              className="admin-ui-orders-search"
+            />
+            <Select
+              label="Origine"
+              value={originFilter}
+              onChange={(event) => {
+                setOriginFilter(event.currentTarget.value as 'all' | 'local' | 'import')
+                setStatusFilter('all')
+                resetPage()
+              }}
+            >
+              <option value="all">Toutes les origines</option>
+              <option value="import">Import</option>
+              <option value="local">Local</option>
+            </Select>
+            <Select
+              label="Statut"
+              value={statusFilter}
+              onChange={(event) => {
+                setStatusFilter(event.currentTarget.value)
+                resetPage()
+              }}
+            >
+              <option value="all">Tous les statuts</option>
+              {availableStatusOptions.map(({ origin, status }) => (
+                <option key={`${origin}|${status}`} value={`${origin}|${status}`}>
+                  {origin === 'local' ? 'Local' : 'Import'} · {getOrderStatusLabel(status, origin)}
+                </option>
+              ))}
+            </Select>
+            <Select
+              label="Période"
+              value={periodFilter}
+              onChange={(event) => {
+                setPeriodFilter(event.currentTarget.value as 'all' | '7' | '30' | '90')
+                resetPage()
+              }}
+            >
+              <option value="all">Toutes les dates</option>
+              <option value="7">7 derniers jours</option>
+              <option value="30">30 derniers jours</option>
+              <option value="90">90 derniers jours</option>
+            </Select>
+          </div>
+          <p className="admin-ui-orders-result-count" aria-live="polite">
+            {filteredOrders.length} commande{filteredOrders.length === 1 ? '' : 's'}
+          </p>
+        </Card>
         {errorMessage && <p className="admin-feedback error" role="alert">{errorMessage}</p>}
-        {orders.length === 0 ? (
-          <div className="orders-state">Aucune commande enregistrée pour le moment.</div>
-        ) : (
-          <div className="admin-orders-list">
-            {orders.map((order) => {
+        {orders.length === 0 && !errorMessage ? (
+          <EmptyState title="Aucune commande enregistrée" description="Les nouvelles commandes apparaîtront ici." />
+        ) : orders.length > 0 && filteredOrders.length === 0 ? (
+          <EmptyState
+            title="Aucune commande ne correspond"
+            description="Modifiez la recherche ou les filtres pour afficher des commandes."
+            action={(
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSearchState({ query: globalQuery, value: '' })
+                  setOriginFilter('all')
+                  setStatusFilter('all')
+                  setPeriodFilter('all')
+                  resetPage()
+                  router.replace('/admin/commandes')
+                }}
+              >
+                Effacer les filtres
+              </Button>
+            )}
+          />
+        ) : orders.length === 0 ? null : (
+          <>
+            <div className="admin-ui-orders-list">
+              {visibleOrders.map((order) => {
               const orderLogs = messageLogs.filter((log) => log.order_id === order.id)
               const stalledThreshold = now - 5 * 60 * 1000
               const confirmationAlerts = orderLogs.filter((log) =>
@@ -731,8 +957,30 @@ export default function AdminOrdersPage() {
               const partnerFeedback = partnerNotificationFeedback?.orderId === order.id ? partnerNotificationFeedback : null
               const productLabel = order.products?.name ?? 'Produit Jalims'
               const productHref = order.product_id && order.products ? `/products/${encodeURIComponent(order.product_id)}` : null
+              const summaryCustomer = order.origin === 'local'
+                ? `Client : ${order.customer_name || 'Nom non renseigné'}`
+                : `Retrait : ${order.pickup_points ? `${order.pickup_points.name}, ${order.pickup_points.city}` : 'Point à confirmer'}`
               return (
-                <article className="admin-order-row admin-order-message-row" key={order.id}>
+                <Card key={order.id} className="admin-ui-order-card">
+                  <div className="admin-ui-order-summary">
+                    <div className="admin-ui-order-summary-main">
+                      <strong>{productLabel}</strong>
+                      <span>{order.jalims_code} · {order.quantity} unité{order.quantity === 1 ? '' : 's'}</span>
+                      <span>{summaryCustomer}</span>
+                    </div>
+                    <div className="admin-ui-order-summary-meta">
+                      <strong>{Number(order.total_price).toLocaleString('fr-FR')} FCFA</strong>
+                      <Badge variant={getOrderBadgeVariant(order.status)}>
+                        {getOrderStatusLabel(order.status, order.origin)}
+                      </Badge>
+                      <time dateTime={order.created_at}>
+                        {new Date(order.created_at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}
+                      </time>
+                    </div>
+                  </div>
+                  <details className="admin-ui-order-details">
+                    <summary>Détails et actions</summary>
+                    <article className="admin-order-row admin-order-message-row">
                   {productHref ? (
                     <Link
                       className="order-product-thumb"
@@ -836,7 +1084,7 @@ export default function AdminOrdersPage() {
                         <button
                           type="button"
                           disabled={partnerNotificationBusyId === order.id}
-                          onClick={() => void notifyPartner(order, Boolean(order.partner_notified_at))}
+                          onClick={() => requestPartnerNotification(order, Boolean(order.partner_notified_at))}
                         >
                           {partnerNotificationBusyId === order.id
                             ? 'Préparation...'
@@ -857,17 +1105,6 @@ export default function AdminOrdersPage() {
                     <div className="order-message-alert">
                       <span className="order-message-alert-badge">E-mail de confirmation en échec ou interrompu</span>
                       <button type="button" disabled={messageBusy} onClick={() => void resendConfirmation(order.id)}>Renvoyer</button>
-                    </div>
-                  )}
-
-                  {pending && (
-                    <div className="order-status-message-prompt">
-                      <label><input type="checkbox" checked={pending.sendMessage} onChange={(event) => setPendingStatus({ ...pending, sendMessage: event.target.checked })} /> Envoyer le message « {pending.status === 'en_transit' ? 'En transit' : 'Prête à retirer'} » par e-mail</label>
-                      {pending.status === 'en_transit' && pending.sendMessage && (
-                        <label className="order-message-field"><span>Date estimée d’arrivée</span><input value={pending.dateEstimate} onChange={(event) => setPendingStatus({ ...pending, dateEstimate: event.target.value })} placeholder="Ex. 15 novembre 2026" /></label>
-                      )}
-                      {pending.status === 'prête_a_retirer' && <p>Le message ne sera envoyé que si l’adresse et les horaires du point de retrait sont renseignés.</p>}
-                      <div><button type="button" onClick={() => void confirmStatusChange()}>Enregistrer le statut</button><button type="button" className="secondary" onClick={() => setPendingStatus(null)}>Annuler</button></div>
                     </div>
                   )}
 
@@ -1021,12 +1258,91 @@ export default function AdminOrdersPage() {
                       </ul>
                     </details>
                   )}
-                </article>
+                    </article>
+                  </details>
+                </Card>
               )
             })}
-          </div>
+            </div>
+            <Pagination
+              page={currentPage}
+              pageSize={ordersPageSize}
+              totalItems={filteredOrders.length}
+              onPageChange={changePage}
+              label="Pagination des commandes"
+            />
+          </>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(pendingStatus)}
+        onClose={() => {
+          setPendingStatus(null)
+          setErrorMessage('')
+        }}
+        onConfirm={() => void confirmStatusChange()}
+        title="Confirmer le changement de statut"
+        description={pendingStatus && pendingStatusOrder
+          ? `Confirmez le passage de la commande ${pendingStatusOrder.jalims_code} au statut « ${getOrderStatusLabel(pendingStatus.status, pendingStatusOrder.origin)} ».`
+          : 'Confirmez le changement de statut.'}
+        confirmLabel="Enregistrer le statut"
+        confirmVariant="primary"
+        loading={Boolean(pendingStatus && savingId === pendingStatus.orderId)}
+      >
+        {pendingStatus && canSendStatusMessage && (
+          <div className="order-status-message-prompt">
+            <label>
+              <input
+                type="checkbox"
+                checked={pendingStatus.sendMessage}
+                onChange={(event) => setPendingStatus({ ...pendingStatus, sendMessage: event.target.checked })}
+              />
+              {' '}Envoyer le message « {pendingStatus.status === 'en_transit' ? 'En transit' : 'Prête à retirer'} » par e-mail
+            </label>
+            {pendingStatus.status === 'en_transit' && pendingStatus.sendMessage && (
+              <label className="order-message-field">
+                <span>Date estimée d’arrivée</span>
+                <input
+                  value={pendingStatus.dateEstimate}
+                  onChange={(event) => setPendingStatus({ ...pendingStatus, dateEstimate: event.target.value })}
+                  placeholder="Ex. 15 novembre 2026"
+                />
+              </label>
+            )}
+            {pendingStatus.status === 'prête_a_retirer' && (
+              <p>Le message ne sera envoyé que si l’adresse et les horaires du point de retrait sont renseignés.</p>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={Boolean(pendingPartnerNotification)}
+        onClose={() => setPendingPartnerNotification(null)}
+        onConfirm={() => void confirmPartnerNotification()}
+        title="Confirmer le renvoi au partenaire"
+        description={pendingPartnerNotification
+          ? `Renvoyer le message WhatsApp pour la commande ${pendingPartnerNotification.order.jalims_code} ?`
+          : 'Confirmez le renvoi du message WhatsApp au partenaire.'}
+        confirmLabel="Renvoyer le message"
+        confirmVariant="primary"
+        loading={Boolean(
+          pendingPartnerNotification
+          && partnerNotificationBusyId === pendingPartnerNotification.order.id,
+        )}
+      />
     </main>
+  )
+}
+
+export default function AdminOrdersPage() {
+  return (
+    <Suspense fallback={(
+      <main className="admin-page" aria-busy="true">
+        <PageHeader level={1} title="Commandes" />
+        <Skeleton variant="rect" width="100%" height={180} />
+      </main>
+    )}>
+      <AdminOrdersPageContent />
+    </Suspense>
   )
 }
