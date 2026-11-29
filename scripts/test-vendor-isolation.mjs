@@ -1220,6 +1220,13 @@ async function runTests(appValues, testValues) {
   report('Propriétaire, origine locale et état draft/inactif forcés en base', safeCreatedRows)
 
   currentStage = 'vérification de l’isolation entre vendeurs'
+  const categoriesResponse = await vendorRequest(vendorA, '/api/vendeur/categories', { method: 'GET' })
+  assertStatus('A charge les catégories vendeur', categoriesResponse, [200])
+  if (categoriesResponse.status === 200) {
+    const categoriesBody = await readJson(categoriesResponse)
+    report('La route catégories renvoie une liste', Array.isArray(categoriesBody.categories))
+  }
+
   const listAResponse = await vendorRequest(vendorA, '/api/vendeur/products', { method: 'GET' })
   assertStatus('A liste uniquement ses produits', listAResponse, [200])
   if (listAResponse.status === 200) {
@@ -1231,6 +1238,16 @@ async function runTests(appValues, testValues) {
     report('A voit son propre produit', listContainsOwn)
     report('A ne voit pas le produit de B dans la liste', !listContainsB)
   }
+
+  const ownGallery = await vendorRequest(vendorA, `/api/vendeur/products/${productA.id}/images`, { method: 'GET' })
+  assertStatus('A charge sa propre galerie', ownGallery, [200])
+  if (ownGallery.status === 200) {
+    const galleryBody = await readJson(ownGallery)
+    report('La galerie de A renvoie une liste de photos', Array.isArray(galleryBody.images))
+  }
+
+  const crossGallery = await vendorRequest(vendorA, `/api/vendeur/products/${productB.id}/images`, { method: 'GET' })
+  assertStatus('A ne peut pas lire la galerie de B', crossGallery, [404])
 
   const crossRead = await vendorRequest(vendorA, `/api/vendeur/products/${productB.id}`, { method: 'GET' })
   assertStatus('A lit le produit de B', crossRead, [404])
@@ -1330,6 +1347,14 @@ async function runTests(appValues, testValues) {
 
     const suspendedResponse = await vendorRequest(partnerToSuspend, '/api/vendeur/products', { method: 'GET' })
     assertStatus('Partenaire suspendu', suspendedResponse, [403])
+    const suspendedCategories = await vendorRequest(partnerToSuspend, '/api/vendeur/categories', { method: 'GET' })
+    assertStatus('Partenaire suspendu ne charge pas les catégories', suspendedCategories, [403])
+    const suspendedGallery = await vendorRequest(
+      partnerToSuspend,
+      `/api/vendeur/products/${productB.id}/images`,
+      { method: 'GET' },
+    )
+    assertStatus('Partenaire suspendu ne charge pas les photos', suspendedGallery, [403])
   } finally {
     if (partnerRestorePending) {
       await restorePartnerActive(serviceClient, partnerRestorePending)

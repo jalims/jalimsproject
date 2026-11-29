@@ -5,9 +5,23 @@ import { useRouter } from 'next/navigation'
 import { createVendorBrowserClient } from '../../../lib/vendor-supabase-browser'
 import { supabase } from '../../../lib/supabase'
 
-export const VendorPartnerNameContext = createContext('')
+export const VendorPartnerContext = createContext({
+  name: '',
+  commissionRate: 0,
+  autoPublish: false,
+})
 
-export default function VendorShell({ partnerName, children }: { partnerName: string; children: ReactNode }) {
+export default function VendorShell({
+  partnerName,
+  commissionRate,
+  autoPublish,
+  children,
+}: {
+  partnerName: string
+  commissionRate: number
+  autoPublish: boolean
+  children: ReactNode
+}) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -38,7 +52,7 @@ export default function VendorShell({ partnerName, children }: { partnerName: st
   }
 
   return (
-    <VendorPartnerNameContext.Provider value={partnerName}>
+    <VendorPartnerContext.Provider value={{ name: partnerName, commissionRate, autoPublish }}>
       <div className="vendor-layout">
         <header className="vendor-header">
           <div>
@@ -52,6 +66,6 @@ export default function VendorShell({ partnerName, children }: { partnerName: st
         {error && <p className="vendor-error" role="alert">{error}</p>}
         {children}
       </div>
-    </VendorPartnerNameContext.Provider>
+    </VendorPartnerContext.Provider>
   )
 }

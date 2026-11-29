@@ -14,5 +14,13 @@ export default async function VendorLayout({ children }: { children: ReactNode }
     )
   }
 
-  return <VendorShell partnerName={authorization.partner.name}>{children}</VendorShell>
+  return (
+    <VendorShell
+      partnerName={authorization.partner.name}
+      commissionRate={authorization.partner.commission_rate}
+      autoPublish={authorization.partner.auto_publish}
+    >
+      {children}
+    </VendorShell>
+  )
 }

@@ -24,6 +24,25 @@ import {
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 type RouteContext = { params: Promise<{ id: string }> }
 
+export async function GET(_request: Request, { params }: RouteContext) {
+  const authorization = await authorizeVendorProductRequest()
+  if ('response' in authorization) return authorization.response
+
+  const { id } = await params
+  if (!uuidPattern.test(id)) return productResponseError('Produit introuvable.', 404)
+
+  try {
+    const product = await getEditableVendorImageProduct(authorization.supabase, id, authorization.partner.id)
+    if (!product) return productResponseError('Produit introuvable.', 404)
+
+    const images = await listProductImages(authorization.supabase, id)
+    return NextResponse.json({ images }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch (error) {
+    console.error('[Vendor product images] Gallery lookup failed', error instanceof Error ? error.message : 'Unknown error')
+    return productResponseError('Impossible de charger les photos du produit.', 500)
+  }
+}
+
 export async function POST(request: Request, { params }: RouteContext) {
   const authorization = await authorizeVendorProductRequest()
   if ('response' in authorization) return authorization.response
