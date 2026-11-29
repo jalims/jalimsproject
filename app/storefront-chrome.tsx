@@ -7,8 +7,9 @@ import CartHeaderButton from './ui/cart-header-button'
 export default function StorefrontChrome() {
   const pathname = usePathname()
   const isAdminRoute = pathname === '/admin' || pathname?.startsWith('/admin/')
+  const isVendorRoute = pathname === '/vendeur' || pathname?.startsWith('/vendeur/')
 
-  if (isAdminRoute) return null
+  if (isAdminRoute || isVendorRoute) return null
 
   return (
     <>

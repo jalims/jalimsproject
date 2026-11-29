@@ -112,6 +112,19 @@ La migration active `pg_cron` et planifie chaque minute l’annulation des comma
 
 Les produits sans attribut actif continuent d’utiliser `products.stock_status` (`available`, `preorder`, `out_of_stock`); aucune quantité globale n’est ajoutée. Les commandes existantes gardent un instantané de variante vide et restent lisibles.
 
+## 10. Accès vendeur
+
+L’espace vendeur utilise les invitations Supabase Auth. Configurez `NEXT_PUBLIC_SITE_URL` avec l’origine du site et gardez `SUPABASE_SERVICE_ROLE_KEY` uniquement dans l’environnement serveur. Dans Supabase → Authentication → URL Configuration, ajoutez les URL exactes de redirection autorisées :
+
+```text
+https://jalims.com/vendeur/bienvenue
+http://localhost:3000/vendeur/bienvenue
+```
+
+Dans Authentication → Email Templates → Invite user, conservez une URL de confirmation utilisant `{{ .ConfirmationURL }}`. Le lien doit mener à `/vendeur/bienvenue`, où le vendeur définit son mot de passe. Le parcours de connexion client ne crée pas de compte vendeur.
+
+Après la migration marketplace déjà appliquée, exécutez `supabase/migrations/20261129_partner_server_writes.sql` pour interdire les écritures directes des navigateurs dans `partners`. Les changements de partenaires et l’association de `user_id` passent par les routes serveur protégées; ne rétablissez pas les droits `INSERT` ou `UPDATE` aux rôles `anon` ou `authenticated`.
+
 ## Erreurs fréquentes
 
 - `column products.moq does not exist` : la migration n’a pas été exécutée ou le cache de schéma n’a pas été rechargé.
