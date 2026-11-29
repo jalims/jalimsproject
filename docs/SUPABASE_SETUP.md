@@ -125,6 +125,20 @@ Dans Authentication → Email Templates → Invite user, conservez une URL de co
 
 Après la migration marketplace déjà appliquée, exécutez `supabase/migrations/20261129_partner_server_writes.sql` pour interdire les écritures directes des navigateurs dans `partners`. Les changements de partenaires et l’association de `user_id` passent par les routes serveur protégées; ne rétablissez pas les droits `INSERT` ou `UPDATE` aux rôles `anon` ou `authenticated`.
 
+Les tickets d’envoi photo vendeur sont signés avec le secret serveur dédié `VENDOR_IMAGE_UPLOAD_SECRET`, jamais avec `SUPABASE_SERVICE_ROLE_KEY`. Générez au moins 32 octets aléatoires :
+
+```powershell
+node -p "require('crypto').randomBytes(32).toString('base64url')"
+```
+
+Ajoutez la ligne suivante à `.env.local`, en remplaçant le placeholder par la valeur générée :
+
+```text
+VENDOR_IMAGE_UPLOAD_SECRET=<valeur aléatoire générée>
+```
+
+Dans Vercel, ajoutez une variable d’environnement serveur nommée `VENDOR_IMAGE_UPLOAD_SECRET` avec une valeur générée séparément pour chaque environnement (Preview et Production). N’utilisez pas le préfixe `NEXT_PUBLIC_` et ne réutilisez ni la clé service ni un secret d’un autre environnement. Le même environnement doit conserver la même valeur entre les déploiements pour que ses tickets restent valides; la rotation invalide immédiatement les tickets déjà émis. Le serveur limite les envois à 4 Mio par photo pour rester sous la limite de corps des requêtes Vercel; le bucket conserve sa limite de 6 Mio et son filtre MIME JPG/PNG/WebP.
+
 ## Erreurs fréquentes
 
 - `column products.moq does not exist` : la migration n’a pas été exécutée ou le cache de schéma n’a pas été rechargé.

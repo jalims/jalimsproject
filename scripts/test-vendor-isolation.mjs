@@ -8,6 +8,7 @@ const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 const APP_ENV_FILE = path.join(PROJECT_ROOT, '.env.local')
 const TEST_ENV_FILE = path.join(PROJECT_ROOT, '.env.test.local')
 const LOCAL_SERVER = 'http://localhost:3000'
+const MAX_VENDOR_PHOTO_SIZE = 4 * 1024 * 1024
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const TEST_ENV_KEYS = [
   'VENDOR_A_EMAIL',
@@ -21,7 +22,10 @@ const failures = []
 let partnerRestorePending = null
 let testProductPrefix = ''
 let currentStage = 'initialisation'
+let currentTestName = 'initialisation'
+let currentHttpStatus = 'non applicable'
 const directStoragePaths = new Set()
+const sensitiveValues = new Set()
 
 class SafeTestError extends Error {}
 
@@ -94,6 +98,9 @@ function validateTestEnv(values) {
 }
 
 function report(name, passed, details = '') {
+  currentTestName = name
+  const status = details.match(/\bHTTP (\d{3})\b/)
+  currentHttpStatus = status?.[1] ?? 'non applicable'
   const label = passed ? 'PASS' : 'FAIL'
   console.log(`${label}: ${name}${details ? ` — ${details}` : ''}`)
   if (!passed) failures.push(name)
@@ -105,6 +112,8 @@ function assertStatus(name, response, allowedStatuses) {
     allowedStatuses.includes(response.status),
     `HTTP ${response.status}${allowedStatuses.length === 1 ? ` attendu` : ''}`,
   )
+  currentTestName = name
+  currentHttpStatus = String(response.status)
 }
 
 function getSetCookieHeaders(headers) {
@@ -132,14 +141,20 @@ function cookieHeader(jar) {
 }
 
 async function vendorRequest(vendor, route, options = {}) {
-  const headers = new Headers(options.headers)
+  const { testName, ...requestOptions } = options
+  const headers = new Headers(requestOptions.headers)
   const cookie = cookieHeader(vendor.cookies)
   if (cookie) headers.set('Cookie', cookie)
+  currentTestName = typeof testName === 'string'
+    ? testName
+    : `${requestOptions.method ?? 'GET'} ${route}`
+  currentHttpStatus = 'en attente'
   const response = await fetch(`${LOCAL_SERVER}${route}`, {
-    ...options,
+    ...requestOptions,
     headers,
     redirect: 'manual',
   })
+  currentHttpStatus = String(response.status)
   updateCookieJar(vendor.cookies, response.headers)
   return response
 }
@@ -147,9 +162,29 @@ async function vendorRequest(vendor, route, options = {}) {
 async function readJson(response) {
   try {
     return await response.json()
-  } catch {
-    throw new Error('Réponse JSON invalide du serveur local.')
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'erreur inconnue'
+    throw new Error(`Réponse JSON invalide du serveur local : ${reason}`)
   }
+}
+
+function rememberSensitiveEnv(values) {
+  for (const [key, value] of values) {
+    if (/(KEY|SECRET|PASSWORD|TOKEN|EMAIL)/i.test(key) && value) sensitiveValues.add(value)
+  }
+}
+
+function cleanedErrorMessage(error) {
+  let message = error instanceof Error ? error.message : String(error ?? 'erreur inconnue')
+  for (const value of [...sensitiveValues].sort((a, b) => b.length - a.length)) {
+    message = message.replaceAll(value, '[valeur masquée]')
+  }
+  return message
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[e-mail masqué]')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[URL masquée]')
+    .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[clé ou jeton masqué]')
+    .replace(/((?:password|token|secret|key)\s*[:=]\s*)[^\s,;]+/gi, '$1[valeur masquée]')
+    .slice(0, 400)
 }
 
 function draftPayload(name, overrides = {}) {
@@ -190,6 +225,8 @@ async function signInVendor(vendor, supabaseUrl, anonKey) {
   vendor.userId = data.user.id
   vendor.accessToken = data.session.access_token
   vendor.refreshToken = data.session.refresh_token
+  sensitiveValues.add(vendor.accessToken)
+  sensitiveValues.add(vendor.refreshToken)
   vendor.directClient = authClient
   report(`Connexion du vendeur ${vendor.label}`, true)
 }
@@ -780,6 +817,292 @@ async function runDirectSupabaseAccessTests(serviceClient, vendorA, productA, pr
   await testDirectStorageAccess(client, serviceClient, productA, fixtures)
 }
 
+async function requestPhotoUploadTicket(vendor, productId, options) {
+  const response = await vendorRequest(vendor, `/api/vendeur/products/${productId}/images/upload-ticket`, {
+    method: 'POST',
+    testName: 'Création du ticket photo',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  })
+  const body = response.headers.get('content-type')?.includes('application/json')
+    ? await readJson(response)
+    : null
+  if (response.ok && typeof body?.storagePath === 'string') directStoragePaths.add(body.storagePath)
+  return { response, body }
+}
+
+async function uploadTestPhoto(vendor, productId, uploadTicket, storagePath, bytes, contentType = 'image/png') {
+  return vendorRequest(vendor, `/api/vendeur/products/${productId}/images`, {
+    method: 'POST',
+    testName: 'Envoi et enregistrement de la photo',
+    headers: {
+      'Content-Type': contentType,
+      'X-Vendor-Upload-Ticket': uploadTicket,
+      'X-Vendor-Storage-Path': storagePath,
+    },
+    body: bytes,
+  })
+}
+
+async function uploadValidTestPhoto(vendor, productId, index) {
+  const bytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const { response: ticketResponse, body: ticketBody } = await requestPhotoUploadTicket(vendor, productId, {
+    fileName: `TEST-photo-${index}.png`,
+    contentType: 'image/png',
+    size: bytes.length,
+  })
+  assertStatus(`Préparation photo ${index}`, ticketResponse, [200])
+  if (ticketResponse.status !== 200 || typeof ticketBody?.uploadTicket !== 'string') {
+    throw safeError(`préparation de la photo ${index} impossible`)
+  }
+
+  const uploadResponse = await uploadTestPhoto(
+    vendor,
+    productId,
+    ticketBody.uploadTicket,
+    ticketBody.storagePath,
+    bytes,
+  )
+  assertStatus(`Envoi et enregistrement photo ${index}`, uploadResponse, [200])
+  const uploadBody = uploadResponse.ok ? await readJson(uploadResponse) : null
+  return {
+    response: uploadResponse,
+    body: uploadBody,
+    uploadTicket: ticketBody.uploadTicket,
+    storagePath: ticketBody.storagePath,
+    bytes,
+  }
+}
+
+async function testVendorProductPhotos(serviceClient, vendorA, vendorB, productA, productB, fixtures) {
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=',
+    'base64',
+  )
+  const { data: category, error: categoryError } = await serviceClient
+    .from('categories')
+    .select('name')
+    .limit(1)
+    .maybeSingle()
+  if (categoryError || !category) throw safeError('catégorie de test introuvable pour la validation photo')
+
+  const categoryResponse = await vendorRequest(vendorA, `/api/vendeur/products/${productA.id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ category: category.name }),
+  })
+  assertStatus('Préparation des champs obligatoires du produit A', categoryResponse, [200])
+
+  const deleteFixtureResponse = await vendorRequest(
+    vendorA,
+    `/api/vendeur/products/${productA.id}/images/${fixtures.image.id}`,
+    { method: 'DELETE' },
+  )
+  assertStatus('Suppression photo du brouillon et du fichier', deleteFixtureResponse, [200])
+  if (deleteFixtureResponse.ok) {
+    const deletedBody = await readJson(deleteFixtureResponse)
+    report(
+      'La suppression synchronise la photo principale',
+      deletedBody.product?.image_url === null && deletedBody.images?.length === 0,
+    )
+    const storageFolder = fixtures.image.storage_path.split('/')[0]
+    const storageFileName = fixtures.image.storage_path.split('/').pop()
+    const { data: files, error: fileCheckError } = await serviceClient.storage
+      .from('products')
+      .list(storageFolder, { search: storageFileName, limit: 100 })
+    const fileStillExists = files?.some((file) => (
+      file.name === fixtures.image.storage_path
+      || `${storageFolder}/${file.name}` === fixtures.image.storage_path
+    )) ?? false
+    report('Le fichier Storage de la photo supprimée est absent', !fileCheckError && !fileStillExists)
+  }
+
+  const submitBeforePhotos = await vendorRequest(vendorA, `/api/vendeur/products/${productA.id}/submit`, {
+    method: 'POST',
+  })
+  assertStatus('Envoi en validation avec moins de 3 photos refusé', submitBeforePhotos, [400])
+
+  const crossPartnerTicket = await requestPhotoUploadTicket(vendorA, productB.id, {
+    fileName: 'TEST-cross-partner.png',
+    contentType: 'image/png',
+    size: pngBytes.length,
+  })
+  assertStatus('A ne peut pas obtenir de lien photo pour le produit de B', crossPartnerTicket.response, [404])
+  const bOwnedTicket = await requestPhotoUploadTicket(vendorB, productB.id, {
+    fileName: 'TEST-partner-bound.png',
+    contentType: 'image/png',
+    size: pngBytes.length,
+  })
+  assertStatus('B obtient un ticket pour son produit', bOwnedTicket.response, [200])
+  if (bOwnedTicket.response.status === 200) {
+    const stolenTicketAttempt = await uploadTestPhoto(
+      vendorA,
+      productB.id,
+      bOwnedTicket.body.uploadTicket,
+      bOwnedTicket.body.storagePath,
+      pngBytes,
+    )
+    assertStatus('Le ticket de B est inutilisable avec la session de A', stolenTicketAttempt, [400])
+  }
+
+  const productLimit = await createDraft(vendorA, `${testProductPrefix}-photos-limit-A`)
+  const limitTicket = await requestPhotoUploadTicket(vendorA, productLimit.id, {
+    fileName: 'TEST-other-product.png',
+    contentType: 'image/png',
+    size: pngBytes.length,
+  })
+  assertStatus('Lien de préparation pour un second produit A', limitTicket.response, [200])
+  if (limitTicket.response.status !== 200 || typeof limitTicket.body?.uploadTicket !== 'string') {
+    throw safeError('préparation de la vérification de chemin photo impossible')
+  }
+  const foreignPathResponse = await uploadTestPhoto(
+    vendorA,
+    productA.id,
+    limitTicket.body.uploadTicket,
+    limitTicket.body.storagePath,
+    pngBytes,
+  )
+  assertStatus('Chemin photo d’un autre produit refusé', foreignPathResponse, [400])
+
+  const rejectedTypeTicket = await requestPhotoUploadTicket(vendorA, productLimit.id, {
+    fileName: 'TEST-disallowed.svg',
+    contentType: 'image/svg+xml',
+    size: 32,
+  })
+  assertStatus('Type de photo interdit refusé', rejectedTypeTicket.response, [400])
+
+  const oversizedMetadataTicket = await requestPhotoUploadTicket(vendorA, productLimit.id, {
+    fileName: 'TEST-oversized.png',
+    contentType: 'image/png',
+    size: MAX_VENDOR_PHOTO_SIZE + 1,
+  })
+  assertStatus('Ticket pour un fichier de plus de 4 Mo refusé', oversizedMetadataTicket.response, [400])
+
+  const maxSizeTicket = await requestPhotoUploadTicket(vendorA, productLimit.id, {
+    fileName: 'TEST-over-4-Mo.png',
+    contentType: 'image/png',
+    size: MAX_VENDOR_PHOTO_SIZE,
+  })
+  assertStatus('Ticket de taille maximale accepté avant contrôle du contenu', maxSizeTicket.response, [200])
+  if (maxSizeTicket.response.status === 200) {
+    const oversizedUpload = await uploadTestPhoto(
+      vendorA,
+      productLimit.id,
+      maxSizeTicket.body.uploadTicket,
+      maxSizeTicket.body.storagePath,
+      Buffer.alloc(MAX_VENDOR_PHOTO_SIZE + 1),
+    )
+    assertStatus('Fichier de plus de 4 Mo refusé par la route d’upload', oversizedUpload, [413])
+  }
+
+  const badContentTicket = await requestPhotoUploadTicket(vendorA, productLimit.id, {
+    fileName: 'TEST-invalid-content.png',
+    contentType: 'image/png',
+    size: 12,
+  })
+  assertStatus('Préparation du test de signature MIME', badContentTicket.response, [200])
+  if (badContentTicket.response.status === 200) {
+    const mismatchedTypeResponse = await uploadTestPhoto(
+      vendorA,
+      productLimit.id,
+      badContentTicket.body.uploadTicket,
+      badContentTicket.body.storagePath,
+      Buffer.from('image/webp'),
+      'image/webp',
+    )
+    assertStatus('Type MIME différent du ticket refusé', mismatchedTypeResponse, [400])
+
+    const badContentResponse = await uploadTestPhoto(
+      vendorA,
+      productLimit.id,
+      badContentTicket.body.uploadTicket,
+      badContentTicket.body.storagePath,
+      Buffer.from('<svg></svg>'),
+    )
+    assertStatus('Contenu ne correspondant pas au type déclaré refusé', badContentResponse, [400])
+  }
+
+  let firstProductPhoto = null
+  for (let index = 1; index <= 3; index += 1) {
+    const uploadedPhoto = await uploadValidTestPhoto(vendorA, productA.id, index)
+    if (index === 1) firstProductPhoto = uploadedPhoto.body?.image ?? null
+  }
+  report(
+    'Le chemin de la photo enregistrée est propre au produit',
+    typeof firstProductPhoto?.storage_path === 'string'
+      && firstProductPhoto.storage_path.startsWith(`${productA.id}/`),
+  )
+
+  const productDetailResponse = await vendorRequest(vendorA, `/api/vendeur/products/${productA.id}`, {
+    method: 'GET',
+  })
+  assertStatus('Lecture du produit avec sa photo principale synchronisée', productDetailResponse, [200])
+  if (productDetailResponse.ok) {
+    const detail = await readJson(productDetailResponse)
+    report('La première photo est synchronisée dans image_url', Boolean(detail.product?.image_url))
+  }
+
+  const submitWithPhotos = await vendorRequest(vendorA, `/api/vendeur/products/${productA.id}/submit`, {
+    method: 'POST',
+  })
+  assertStatus('Envoi en validation avec 3 photos', submitWithPhotos, [200])
+  if (submitWithPhotos.ok) {
+    const submitted = await readJson(submitWithPhotos)
+    report(
+      'Produit envoyé avec 3 photos en attente de validation',
+      submitted.product?.status === 'pending' && submitted.product?.active === false,
+    )
+  }
+  const pauseNonPublished = await vendorRequest(vendorA, `/api/vendeur/products/${productA.id}/active`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ active: false }),
+  })
+  assertStatus('Pause refusée hors produit publié', pauseNonPublished, [409])
+
+  for (let index = 1; index <= 8; index += 1) {
+    const uploadedPhoto = await uploadValidTestPhoto(vendorA, productLimit.id, index)
+    if (index === 1) {
+      const replayResponse = await uploadTestPhoto(
+        vendorA,
+        productLimit.id,
+        uploadedPhoto.uploadTicket,
+        uploadedPhoto.storagePath,
+        uploadedPhoto.bytes,
+      )
+      assertStatus('Réutilisation du ticket refusée sans écraser le fichier', replayResponse, [409])
+    }
+  }
+  const ninthPhotoTicket = await requestPhotoUploadTicket(vendorA, productLimit.id, {
+    fileName: 'TEST-ninth.png',
+    contentType: 'image/png',
+    size: pngBytes.length,
+  })
+  assertStatus('Neuvième photo refusée', ninthPhotoTicket.response, [409])
+
+  const productPublished = await createDraft(vendorA, `${testProductPrefix}-published-photo-A`)
+  const { data: publishedFixture, error: publishError } = await serviceClient
+    .from('products')
+    .update({ status: 'published', active: false })
+    .eq('id', productPublished.id)
+    .eq('partner_id', vendorA.partnerId)
+    .select('id')
+    .maybeSingle()
+  if (publishError || !publishedFixture) {
+    throw safeError('préparation du produit publié inactif pour le test photo impossible')
+  }
+  const publishedPhoto = await uploadValidTestPhoto(vendorA, productPublished.id, 1)
+  if (publishedPhoto.response.ok) {
+    report(
+      'Modification photo d’un produit publié le masque pour validation',
+      publishedPhoto.body.product?.status === 'pending' && publishedPhoto.body.product?.active === false,
+    )
+  }
+}
+
 async function restorePartnerActive(serviceClient, partner) {
   const { data, error } = await serviceClient
     .from('partners')
@@ -946,6 +1269,9 @@ async function runTests(appValues, testValues) {
   currentStage = 'vérification des accès directs Supabase avec la session de A'
   await runDirectSupabaseAccessTests(serviceClient, vendorA, productA, productB, directFixtures)
 
+  currentStage = 'vérification des photos vendeur'
+  await testVendorProductPhotos(serviceClient, vendorA, vendorB, productA, productB, directFixtures)
+
   currentStage = 'vérification des champs interdits et des validations'
   const forbiddenPayloads = [
     ['status', { status: 'published' }],
@@ -1083,17 +1409,19 @@ try {
   currentStage = 'lecture de .env.local'
   const appEnvContent = await readEnvFile(APP_ENV_FILE, '.env.local')
   appValues = parseEnvFile(appEnvContent)
+  rememberSensitiveEnv(appValues)
   currentStage = 'lecture de .env.test.local'
   const testEnvContent = await readEnvFile(TEST_ENV_FILE, '.env.test.local')
   testValues = parseEnvFile(testEnvContent)
+  rememberSensitiveEnv(testValues)
   currentStage = 'validation de .env.test.local'
   validateTestEnv(testValues)
   await runTests(appValues, testValues)
 } catch (error) {
-  const reason = error instanceof SafeTestError
-    ? error.message
-    : 'erreur inattendue (détails masqués)'
-  console.error(`ERREUR — étape « ${currentStage} » : ${reason}.`)
+  const reason = cleanedErrorMessage(error) || 'erreur inconnue'
+  console.error(
+    `ERREUR — étape « ${currentStage} », test « ${currentTestName} » (HTTP ${currentHttpStatus}) : ${reason}.`,
+  )
   resultCode = 1
 } finally {
   try {
