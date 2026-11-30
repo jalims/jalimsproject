@@ -31,7 +31,20 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
   ])
   const appSettings = normalizeAppPricingSettings(appSettingsRow)
 
-  if (!product) notFound()
+  if (!product) {
+    return (
+      <main className="checkout-page">
+        <div className="checkout-shell">
+          <div className="checkout-heading">
+            <p className="eyebrow">DERNIÈRE ÉTAPE</p>
+            <h1>Ce produit n&apos;est plus disponible</h1>
+            <p>Il a été retiré du catalogue ou mis en pause.</p>
+          </div>
+          <Link className="back-link" href="/">← <span>Retour au catalogue</span></Link>
+        </div>
+      </main>
+    )
+  }
 
   const requestedQuantity = Number.parseInt(quantityParam ?? '1', 10)
   const quantity = Number.isFinite(requestedQuantity)
