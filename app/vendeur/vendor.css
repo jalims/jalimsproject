@@ -129,6 +129,40 @@
   font: inherit;
 }
 
+.vendor-login-intro {
+  margin: -0.5rem 0 1.25rem;
+  color: #c3bdb5;
+  line-height: 1.5;
+}
+
+.vendor-login-card form {
+  display: grid;
+  gap: 1rem;
+}
+
+.vendor-login-card .vendor-primary-button {
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.vendor-login-text-button {
+  display: block;
+  margin: 1rem auto 0;
+  border: 0;
+  background: transparent;
+  color: #ffad5c;
+  padding: 0.5rem;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.vendor-login-text-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
 .vendor-primary-button {
   border: 0;
   border-radius: 0.75rem;

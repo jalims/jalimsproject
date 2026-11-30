@@ -6,29 +6,7 @@ import { supabase } from '../../lib/supabase'
 import { useRouter } from 'next/navigation'
 import { hasJalimsAdminAccess } from '../../lib/admin-access'
 import { getAuthErrorMessage } from '../../lib/user-facing-errors'
-
-async function syncVendorSession(accessToken: string, refreshToken: string) {
-  const response = await fetch('/api/auth/vendor-session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ access_token: accessToken, refresh_token: refreshToken }),
-  })
-  let responseBody: unknown
-  try {
-    responseBody = await response.json()
-  } catch {
-    throw new Error('La connexion à l’espace vendeur n’a pas pu être vérifiée.')
-  }
-  if (!response.ok) {
-    const message = typeof responseBody === 'object'
-      && responseBody !== null
-      && 'error' in responseBody
-      && typeof responseBody.error === 'string'
-      ? responseBody.error
-      : 'Accès refusé.'
-    throw new Error(message)
-  }
-}
+import { syncVendorSession } from '../../lib/vendor-session-client'
 
 export default function Login() {
   const [fullName, setFullName] = useState('')

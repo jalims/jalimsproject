@@ -6,7 +6,7 @@ import VendorShell from './vendor-shell'
 export default async function VendorLayout({ children }: { children: ReactNode }) {
   const authorization = await requirePartner()
   if ('response' in authorization) {
-    if (authorization.response.status === 403) redirect('/login?next=%2Fvendeur')
+    if (authorization.response.status === 403) redirect('/vendeur/connexion')
     return (
       <main className="vendor-unavailable">
         <p>Impossible de vérifier l’accès pour le moment. Réessayez plus tard.</p>

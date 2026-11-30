@@ -223,8 +223,8 @@ export default function VendorWelcomePage() {
           <>
             <p className="vendor-error" role="alert">{message}</p>
             <div className="vendor-welcome-actions">
-              <Link className="vendor-primary-button" href="/login?next=%2Fvendeur">Se connecter</Link>
-              <Link className="vendor-secondary-link" href="/login?next=%2Fvendeur&forgot=1">Mot de passe oublié</Link>
+              <Link className="vendor-primary-button" href="/vendeur/connexion">Se connecter</Link>
+              <Link className="vendor-secondary-link" href="/vendeur/connexion?forgot=1">Mot de passe oublié</Link>
             </div>
           </>
         )}

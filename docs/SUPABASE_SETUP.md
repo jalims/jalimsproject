@@ -121,7 +121,17 @@ https://jalims.com/vendeur/bienvenue
 http://localhost:3000/vendeur/bienvenue
 ```
 
-Dans Authentication → Email Templates → Invite user, conservez une URL de confirmation utilisant `{{ .ConfirmationURL }}`. Le lien doit mener à `/vendeur/bienvenue`, où le vendeur définit son mot de passe. Le parcours de connexion client ne crée pas de compte vendeur.
+Dans Authentication → Email Templates → Invite user, conservez une URL de confirmation utilisant `{{ .ConfirmationURL }}`. Le lien doit mener à `/vendeur/bienvenue`, où le vendeur définit son mot de passe. Cette même URL sert aux liens de récupération de mot de passe envoyés depuis `/vendeur/connexion`.
+
+La connexion quotidienne est disponible sur `/vendeur/connexion` et ne propose aucune inscription. Le proxy Next.js renouvelle la session Supabase lors des requêtes `/vendeur/*`; l’accès reste vérifié côté serveur avec `partners.user_id` et `partners.active`.
+
+Par défaut, le jeton d’accès JWT dure une heure et Supabase renouvelle la session avec un refresh token lors de l’activité. La session elle-même n’expire pas par défaut. Pour vérifier ou changer les limites du projet, ouvrez **Authentication → Sessions** :
+
+- gardez **JWT expiry** à une heure (valeur recommandée par Supabase) ; l’allonger n’est pas nécessaire pour garder une session active ;
+- laissez **Time-box user sessions** désactivé/non défini si vous ne voulez pas forcer une reconnexion périodique ;
+- laissez **Inactivity timeout** désactivé/non défini, ou choisissez une durée adaptée, par exemple 30 jours pour les vendeurs qui reviennent régulièrement.
+
+Les limites de durée de session sont disponibles selon le plan Supabase. Si elles sont configurées, elles s’appliquent même si le proxy renouvelle correctement les jetons.
 
 Après la migration marketplace déjà appliquée, exécutez `supabase/migrations/20261129_partner_server_writes.sql` pour interdire les écritures directes des navigateurs dans `partners`. Les changements de partenaires et l’association de `user_id` passent par les routes serveur protégées; ne rétablissez pas les droits `INSERT` ou `UPDATE` aux rôles `anon` ou `authenticated`.
 

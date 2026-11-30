@@ -44,7 +44,7 @@ export default function VendorShell({
         return
       }
 
-      router.replace('/login')
+      router.replace('/vendeur/connexion')
       router.refresh()
     } catch {
       setError('La déconnexion n’a pas abouti. Réessayez.')
