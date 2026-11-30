@@ -327,7 +327,10 @@ export default function AdminPartnersPage() {
               required
               maxLength={120}
               value={form.name}
-              onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, name: value }))
+              }}
               disabled={saving}
             />
             <Input
@@ -337,7 +340,10 @@ export default function AdminPartnersPage() {
               required
               maxLength={254}
               value={form.email}
-              onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, email: value }))
+              }}
               hint={editingPartner?.user_id
                 ? 'Modifier cette adresse ne change pas le compte Jalims déjà lié.'
                 : undefined}
@@ -351,7 +357,10 @@ export default function AdminPartnersPage() {
               pattern={internationalPhonePattern.source}
               placeholder="221771234567"
               value={form.whatsapp_phone}
-              onChange={(event) => setForm((current) => ({ ...current, whatsapp_phone: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, whatsapp_phone: value }))
+              }}
               hint="Chiffres uniquement, avec l’indicatif pays. Ex. 221771234567."
               error={form.whatsapp_phone && !internationalPhonePattern.test(form.whatsapp_phone)
                 ? 'Saisissez 8 à 15 chiffres, sans signe ni espace, en commençant par un chiffre de 1 à 9.'
@@ -363,7 +372,10 @@ export default function AdminPartnersPage() {
               required
               maxLength={100}
               value={form.city}
-              onChange={(event) => setForm((current) => ({ ...current, city: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, city: value }))
+              }}
               disabled={saving}
             />
             <Input
@@ -374,7 +386,10 @@ export default function AdminPartnersPage() {
               step="0.01"
               required
               value={form.commission_rate}
-              onChange={(event) => setForm((current) => ({ ...current, commission_rate: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, commission_rate: value }))
+              }}
               disabled={saving}
             />
             <Switch

@@ -2,11 +2,13 @@
 
 import {
   ArrowUpRight,
+  CircleDollarSign,
   ClipboardList,
   MessageSquareText,
   PackagePlus,
   ShoppingBasket,
   TrendingUp,
+  Truck,
   Upload,
 } from 'lucide-react'
 import Link from 'next/link'
@@ -156,6 +158,9 @@ export default function AdminDashboardPage() {
     newRequestError,
     pendingVendorProductCount,
     pendingVendorProductError,
+    pendingVendorDeliveryCount,
+    pendingVendorPayoutCount,
+    vendorOperationsCountError,
   } = useAdminDashboard()
   const [stats, setStats] = useState<DashboardStats | null>(null)
   const [statsLoading, setStatsLoading] = useState(true)
@@ -339,6 +344,11 @@ export default function AdminDashboardPage() {
           <p className="admin-ui-dashboard-error" role="alert">{pendingVendorProductError}</p>
         </Card>
       )}
+      {vendorOperationsCountError && (
+        <Card title="Compteurs vendeur indisponibles">
+          <p className="admin-ui-dashboard-error" role="alert">{vendorOperationsCountError}</p>
+        </Card>
+      )}
 
       <div className="admin-ui-dashboard-grid">
         <Card title="Ventes des 7 derniers jours" description="Évolution quotidienne du chiffre d’affaires, en FCFA.">
@@ -400,6 +410,38 @@ export default function AdminDashboardPage() {
                 )}
             icon={<PackagePlus size={19} />}
             trend={{ label: 'À examiner', direction: 'neutral' }}
+          />
+        </section>
+      )}
+      {(role === 'owner' || role === 'admin') && (
+        <section className="admin-ui-dashboard-stats" aria-label="Opérations vendeurs">
+          <StatCard
+            label="Livraisons à confirmer"
+            value={pendingVendorDeliveryCount === null && !vendorOperationsCountError
+              ? <Skeleton width="64px" height={28} />
+              : vendorOperationsCountError
+                ? '—'
+                : (
+                  <Link className="admin-review-count-link" href="/admin/livraisons-a-confirmer">
+                    {Number(pendingVendorDeliveryCount ?? 0).toLocaleString('fr-FR')}
+                  </Link>
+                )}
+            icon={<Truck size={19} />}
+            trend={{ label: 'Déclarées livrées par les vendeurs', direction: 'neutral' }}
+          />
+          <StatCard
+            label="Reversements à effectuer"
+            value={pendingVendorPayoutCount === null && !vendorOperationsCountError
+              ? <Skeleton width="64px" height={28} />
+              : vendorOperationsCountError
+                ? '—'
+                : (
+                  <Link className="admin-review-count-link" href="/admin/reversements">
+                    {Number(pendingVendorPayoutCount ?? 0).toLocaleString('fr-FR')}
+                  </Link>
+                )}
+            icon={<CircleDollarSign size={19} />}
+            trend={{ label: 'Commandes confirmées à régler', direction: 'neutral' }}
           />
         </section>
       )}

@@ -1,7 +1,8 @@
 'use client'
 
 import { createContext, useState, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
+import { usePathname, useRouter } from 'next/navigation'
 import { createVendorBrowserClient } from '../../../lib/vendor-supabase-browser'
 import { supabase } from '../../../lib/supabase'
 
@@ -23,6 +24,7 @@ export default function VendorShell({
   children: ReactNode
 }) {
   const router = useRouter()
+  const pathname = usePathname()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
@@ -63,6 +65,22 @@ export default function VendorShell({
             {loading ? 'Déconnexion…' : 'Déconnexion'}
           </button>
         </header>
+        <nav className="vendor-nav" aria-label="Espace vendeur">
+          {[
+            { href: '/vendeur', label: 'Tableau de bord' },
+            { href: '/vendeur/commandes', label: 'Mes commandes' },
+            { href: '/vendeur/produits', label: 'Mes produits' },
+          ].map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={pathname === item.href ? 'page' : undefined}
+              className={pathname === item.href ? 'is-active' : undefined}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </nav>
         {error && <p className="vendor-error" role="alert">{error}</p>}
         {children}
       </div>

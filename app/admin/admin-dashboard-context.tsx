@@ -9,6 +9,9 @@ type AdminDashboardContextValue = {
   pendingVendorProductCount: number | null
   pendingVendorProductError: string | null
   updatePendingVendorProductCount: (count: number) => void
+  pendingVendorDeliveryCount: number | null
+  pendingVendorPayoutCount: number | null
+  vendorOperationsCountError: string | null
 }
 
 const AdminDashboardContext = createContext<AdminDashboardContextValue | null>(null)
@@ -21,6 +24,9 @@ export function AdminDashboardProvider({
   pendingVendorProductCount,
   pendingVendorProductError,
   updatePendingVendorProductCount,
+  pendingVendorDeliveryCount,
+  pendingVendorPayoutCount,
+  vendorOperationsCountError,
 }: AdminDashboardContextValue & { children: ReactNode }) {
   return (
     <AdminDashboardContext.Provider value={{
@@ -30,6 +36,9 @@ export function AdminDashboardProvider({
       pendingVendorProductCount,
       pendingVendorProductError,
       updatePendingVendorProductCount,
+      pendingVendorDeliveryCount,
+      pendingVendorPayoutCount,
+      vendorOperationsCountError,
     }}>
       {children}
     </AdminDashboardContext.Provider>

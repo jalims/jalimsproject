@@ -230,7 +230,10 @@ export default function PendingVendorProductDetail({ productId }: { productId: s
               maxLength={500}
               rows={3}
               value={reason}
-              onChange={(event) => setReason(event.currentTarget.value)}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setReason(value)
+              }}
               placeholder="Expliquez au vendeur les corrections à apporter."
               disabled={busy}
             />

@@ -1,0 +1,199 @@
+.admin-vendor-operation-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.admin-vendor-operation-card .admin-ui-card-body {
+  display: grid;
+  gap: 1rem;
+}
+
+.admin-vendor-operation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.admin-vendor-operation-heading h2 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.admin-vendor-operation-eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--admin-text-muted);
+  font-size: 0.75rem;
+  font-weight: 750;
+}
+
+.admin-vendor-operation-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin: 0;
+}
+
+.admin-vendor-operation-details dt {
+  color: var(--admin-text-muted);
+  font-size: 0.75rem;
+}
+
+.admin-vendor-operation-details dd {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.admin-vendor-operation-actions,
+.admin-vendor-payout-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.admin-vendor-payout-total strong {
+  color: var(--admin-brand-strong, #984000);
+  font-size: 1rem;
+}
+
+.admin-vendor-payout-orders {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.admin-vendor-payout-order {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.65rem;
+  border: 1px solid var(--admin-border);
+  border-radius: 0.65rem;
+  padding: 0.75rem;
+}
+
+.admin-vendor-payout-order.is-overdue {
+  border-color: #d78a8a;
+  background: #fff7f7;
+}
+
+.admin-vendor-payout-order input {
+  width: 1.1rem;
+  height: 1.1rem;
+  accent-color: var(--admin-brand);
+}
+
+.admin-vendor-payout-order-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.25rem;
+  font-size: 0.82rem;
+}
+
+.admin-vendor-payout-order-copy strong {
+  overflow-wrap: anywhere;
+}
+
+.admin-vendor-payout-order-copy span {
+  color: var(--admin-text-muted);
+}
+
+.admin-vendor-payout-controls {
+  display: grid;
+  gap: 0.85rem;
+  border-top: 1px solid var(--admin-border);
+  padding-top: 1rem;
+}
+
+.admin-vendor-payout-selected-total {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  color: var(--admin-text-muted);
+  font-size: 0.85rem;
+}
+
+.admin-vendor-payout-selected-total strong {
+  color: var(--admin-text);
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.admin-vendor-payout-controls > label {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.admin-vendor-payout-controls input[type='text'] {
+  width: 100%;
+  min-height: 2.5rem;
+  border: 1px solid var(--admin-field-border);
+  border-radius: 0.5rem;
+  background: var(--admin-surface);
+  color: var(--admin-text);
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+}
+
+.admin-vendor-paid-correction-details,
+.admin-vendor-paid-correction-form {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.admin-vendor-paid-correction-details {
+  color: var(--admin-text-muted);
+  font-size: 0.85rem;
+}
+
+.admin-vendor-paid-correction-form > label {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.admin-vendor-paid-correction-form textarea {
+  width: 100%;
+  border: 1px solid var(--admin-field-border);
+  border-radius: 0.5rem;
+  background: var(--admin-surface);
+  color: var(--admin-text);
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+  resize: vertical;
+}
+
+.admin-vendor-operation-error,
+.admin-vendor-operation-success {
+  border-radius: 0.6rem;
+  padding: 0.75rem 1rem;
+}
+
+.admin-vendor-operation-error {
+  background: #fff1f1;
+  color: #a32929;
+}
+
+.admin-vendor-operation-success {
+  background: #edf8f1;
+  color: #21613a;
+}
+
+@media (min-width: 760px) {
+  .admin-vendor-operation-details {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .admin-vendor-payout-controls {
+    grid-template-columns: minmax(16rem, 1fr) auto;
+    align-items: end;
+  }
+}

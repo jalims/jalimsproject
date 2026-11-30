@@ -20,7 +20,9 @@ const TEST_ENV_KEYS = [
 ]
 const failures = []
 let partnerRestorePending = null
+let partnerCommissionRestorePending = null
 let testProductPrefix = ''
+let testOrderCodePrefix = ''
 let currentStage = 'initialisation'
 let currentTestName = 'initialisation'
 let currentHttpStatus = 'non applicable'
@@ -676,6 +678,262 @@ async function testDirectOrderAccess(client, vendor) {
   }
 }
 
+async function testVendorOrdersAndPayouts(serviceClient, vendorA, vendorB, productA, productB, runId) {
+  currentStage = 'préparation des commandes vendeurs de test'
+  testOrderCodePrefix = `TEST-ORD-${runId.slice(0, 12)}`
+  const originalCommissionRate = Number(vendorA.partnerSnapshot.commission_rate)
+  partnerCommissionRestorePending = {
+    partnerId: vendorA.partnerId,
+    userId: vendorA.partnerUserId,
+    commissionRate: originalCommissionRate,
+  }
+
+  const { data: updatedPartner, error: commissionError } = await serviceClient
+    .from('partners')
+    .update({ commission_rate: 10 })
+    .eq('id', vendorA.partnerId)
+    .eq('user_id', vendorA.partnerUserId)
+    .select('id')
+    .maybeSingle()
+  if (commissionError || !updatedPartner) throw safeError('préparation de la commission de test impossible')
+
+  for (const [vendor, product] of [[vendorA, productA], [vendorB, productB]]) {
+    const { data, error } = await serviceClient
+      .from('products')
+      .update({ status: 'published', active: true })
+      .eq('id', product.id)
+      .eq('partner_id', vendor.partnerId)
+      .select('id')
+      .maybeSingle()
+    if (error || !data) throw safeError(`préparation du produit TEST du vendeur ${vendor.label} impossible`)
+  }
+
+  async function createOrder(vendor, product, suffix, status) {
+    const { data, error } = await serviceClient
+      .from('orders')
+      .insert({
+        user_id: vendor.partnerUserId,
+        product_id: product.id,
+        quantity: 1,
+        total_price: 12345,
+        status,
+        jalims_code: `${testOrderCodePrefix}-${suffix}`,
+        delivery_region: 'Dakar',
+        delivery_neighborhood: 'TEST Quartier',
+        partner_marked_delivered_at: new Date().toISOString(),
+        partner_payout_due_at: new Date().toISOString(),
+        partner_payout_reference: 'TEST-FORGED',
+        partner_payout_status: 'to_pay',
+        partner_paid_at: new Date().toISOString(),
+        delivery_confirmed_at: new Date().toISOString(),
+      })
+      .select('id, partner_id, partner_commission_rate, partner_marked_delivered_at, partner_payout_due_at, partner_payout_reference, partner_payout_status, partner_paid_at, delivery_confirmed_at, partner_notified_at')
+      .single()
+    if (error || !data) throw safeError(`création de la commande TEST ${suffix} impossible`)
+    return data
+  }
+
+  const orderA = await createOrder(vendorA, productA, 'A-PAID', 'payé')
+  const orderB = await createOrder(vendorB, productB, 'B-PAID', 'payé')
+  const orderUnpaid = await createOrder(vendorA, productA, 'A-UNPAID', 'pending_payment')
+
+  const insertedFieldsReset = [
+    orderA.partner_marked_delivered_at,
+    orderA.partner_payout_due_at,
+    orderA.partner_payout_reference,
+    orderA.partner_payout_status,
+    orderA.partner_paid_at,
+    orderA.delivery_confirmed_at,
+  ].every((value) => value === null)
+  report('Le déclencheur annule les champs vendeur fournis à l’insertion', insertedFieldsReset)
+  report('Aucune notification partenaire n’est créée à l’insertion', orderA.partner_notified_at === null)
+
+  const { data: messages, error: messagesError } = await serviceClient
+    .from('order_messages')
+    .select('id')
+    .in('order_id', [orderA.id, orderB.id, orderUnpaid.id])
+  if (messagesError) throw safeError('vérification des messages des commandes TEST impossible')
+  report('Aucun e-mail ou WhatsApp automatique n’est créé pour les commandes TEST', (messages ?? []).length === 0)
+
+  currentStage = 'validation des calculs de reversement'
+  const { data: financialRow, error: financialError } = await serviceClient
+    .from('partner_order_financials')
+    .select('order_id, gross_fcfa, partner_commission_rate, commission_fcfa, net_fcfa')
+    .eq('order_id', orderA.id)
+    .maybeSingle()
+  if (financialError || !financialRow) throw safeError('lecture du calcul financier de test impossible')
+  report(
+    'Calcul vendeur : 12 345 FCFA à 10 % donne 1 235 FCFA de commission et 11 110 FCFA net',
+    Number(financialRow.gross_fcfa) === 12345
+      && Number(financialRow.partner_commission_rate) === 10
+      && Number(financialRow.commission_fcfa) === 1235
+      && Number(financialRow.net_fcfa) === 11110,
+  )
+
+  currentStage = 'validation de l’échéance en jours ouvrables'
+  const { data: dueDate, error: dueDateError } = await serviceClient.rpc('add_senegal_business_days', {
+    p_from: '2026-11-27T14:00:00.000Z',
+    p_business_days: 3,
+  })
+  report(
+    'Échéance : vendredi 14 h donne mercredi 23 h 59 à Dakar',
+    !dueDateError
+      && typeof dueDate === 'string'
+      && Date.parse(dueDate) === Date.parse('2026-12-02T23:59:59.000Z'),
+  )
+
+  currentStage = 'vérification de la liste des commandes vendeur'
+  const listResponse = await vendorRequest(vendorA, '/api/vendeur/orders?period=all', {
+    method: 'GET',
+    testName: 'Le vendeur A charge ses commandes payées',
+  })
+  assertStatus('Le vendeur A charge ses commandes payées', listResponse, [200])
+  if (listResponse.status !== 200) throw safeError('la liste des commandes vendeur est indisponible')
+  const listBody = await readJson(listResponse)
+  const visibleOrders = Array.isArray(listBody.orders) ? listBody.orders : []
+  const visibleOrderA = visibleOrders.find((order) => order.order_id === orderA.id)
+  report('A voit sa commande payée avec les coordonnées utiles', Boolean(
+    visibleOrderA
+      && typeof visibleOrderA.customer_name === 'string'
+      && typeof visibleOrderA.customer_phone === 'string'
+      && visibleOrderA.delivery_region === 'Dakar'
+      && visibleOrderA.delivery_neighborhood === 'TEST Quartier',
+  ))
+  report('A ne voit ni la commande payée de B ni sa commande non payée', !visibleOrders.some(
+    (order) => order.order_id === orderB.id || order.order_id === orderUnpaid.id,
+  ))
+  report('Le détail vendeur ne révèle pas l’identifiant du compte client', Boolean(
+    visibleOrderA && !Object.hasOwn(visibleOrderA, 'user_id'),
+  ))
+
+  currentStage = 'marquage de livraison vendeur et double clic'
+  const markAResponse = await vendorRequest(vendorA, `/api/vendeur/orders/${orderA.id}/delivered`, {
+    method: 'POST',
+    testName: 'A marque sa commande payée comme livrée',
+  })
+  assertStatus('A marque sa commande payée comme livrée', markAResponse, [200])
+
+  const { data: markedOrder, error: markedError } = await serviceClient
+    .from('orders')
+    .select('partner_marked_delivered_at, delivery_confirmed_at, partner_payout_status')
+    .eq('id', orderA.id)
+    .maybeSingle()
+  if (markedError || !markedOrder) throw safeError('vérification du marquage de livraison impossible')
+  report(
+    'Le vendeur ne confirme pas lui-même la livraison ni le reversement',
+    Boolean(markedOrder.partner_marked_delivered_at)
+      && markedOrder.delivery_confirmed_at === null
+      && markedOrder.partner_payout_status === null,
+  )
+
+  const duplicateMarkResponse = await vendorRequest(vendorA, `/api/vendeur/orders/${orderA.id}/delivered`, {
+    method: 'POST',
+    testName: 'Double clic sur le marquage de livraison',
+  })
+  assertStatus('Double clic sur le marquage de livraison sans effet', duplicateMarkResponse, [200])
+  const { data: afterDuplicate, error: afterDuplicateError } = await serviceClient
+    .from('orders')
+    .select('partner_marked_delivered_at, delivery_confirmed_at, partner_payout_status')
+    .eq('id', orderA.id)
+    .maybeSingle()
+  if (afterDuplicateError || !afterDuplicate) throw safeError('vérification du double clic impossible')
+  report(
+    'Le double clic conserve la date et ne touche pas aux champs admin',
+    afterDuplicate.partner_marked_delivered_at === markedOrder.partner_marked_delivered_at
+      && afterDuplicate.delivery_confirmed_at === null
+      && afterDuplicate.partner_payout_status === null,
+  )
+
+  const markBResponse = await vendorRequest(vendorA, `/api/vendeur/orders/${orderB.id}/delivered`, {
+    method: 'POST',
+    testName: 'A ne marque pas la commande de B',
+  })
+  assertStatus('A ne marque pas la commande de B', markBResponse, [404])
+  const markUnpaidResponse = await vendorRequest(vendorA, `/api/vendeur/orders/${orderUnpaid.id}/delivered`, {
+    method: 'POST',
+    testName: 'A ne marque pas une commande non payée',
+  })
+  assertStatus('A ne marque pas une commande non payée', markUnpaidResponse, [409])
+
+  currentStage = 'vérification des protections des RPC et routes admin'
+  const rpcAttempts = [
+    ['RPC mark_partner_order_delivered interdit au vendeur', () => vendorA.directClient.rpc('mark_partner_order_delivered', {
+      p_order_id: orderA.id,
+      p_partner_id: vendorA.partnerId,
+    })],
+    ['RPC admin_confirm_partner_delivery interdit au vendeur', () => vendorA.directClient.rpc('admin_confirm_partner_delivery', {
+      p_order_id: orderA.id,
+      p_actor_user_id: vendorA.userId,
+    })],
+    ['RPC admin_mark_partner_orders_paid interdit au vendeur', () => vendorA.directClient.rpc('admin_mark_partner_orders_paid', {
+      p_partner_id: vendorA.partnerId,
+      p_order_ids: [orderA.id],
+      p_actor_user_id: vendorA.userId,
+      p_payment_reference: 'TEST',
+    })],
+    ['RPC admin_correct_partner_paid_order interdit au vendeur', () => vendorA.directClient.rpc('admin_correct_partner_paid_order', {
+      p_order_id: orderA.id,
+      p_actor_user_id: vendorA.userId,
+      p_reason: 'TEST',
+    })],
+    ['RPC add_senegal_business_days interdit au vendeur', () => vendorA.directClient.rpc('add_senegal_business_days', {
+      p_from: '2026-11-27T14:00:00.000Z',
+      p_business_days: 3,
+    })],
+  ]
+  for (const [label, attempt] of rpcAttempts) {
+    try {
+      const { error } = await attempt()
+      report(label, Boolean(error) && error.code === '42501', error ? `code ${safeSupabaseCode(error)}` : 'appel autorisé')
+    } catch {
+      report(label, false, 'requête interrompue')
+    }
+  }
+
+  try {
+    const { data, error } = await vendorA.directClient
+      .from('partner_order_financials')
+      .select('order_id')
+      .eq('order_id', orderA.id)
+    report(
+      'Accès direct A : vue financière réservée au service_role',
+      Boolean(error) || !data?.length,
+      error ? `code ${safeSupabaseCode(error)}` : '',
+    )
+  } catch {
+    report('Accès direct A : vue financière réservée au service_role', false, 'requête interrompue')
+  }
+
+  const adminHeaders = { Authorization: `Bearer ${vendorA.accessToken}` }
+  const adminRouteChecks = [
+    ['A ne consulte pas les livraisons admin', '/api/admin/vendor-deliveries', { method: 'GET' }, [403]],
+    ['A ne consulte pas les reversements admin', '/api/admin/vendor-payouts', { method: 'GET' }, [403]],
+    ['A ne confirme pas une livraison via la route admin', `/api/admin/vendor-deliveries/${orderA.id}/confirm`, { method: 'POST' }, [403]],
+    ['A ne corrige pas un marquage payé via la route admin', '/api/admin/vendor-payouts/correct', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId: orderA.id, reason: 'TEST' }),
+    }, [403]],
+    ['A ne marque pas un reversement payé via la route admin', '/api/admin/vendor-payouts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ partnerId: vendorA.partnerId, orderIds: [orderA.id], paymentReference: 'TEST' }),
+    }, [403]],
+  ]
+  for (const [label, route, options, allowedStatuses] of adminRouteChecks) {
+    const response = await vendorRequest(vendorA, route, {
+      ...options,
+      headers: { ...adminHeaders, ...options.headers },
+      testName: label,
+    })
+    assertStatus(label, response, allowedStatuses)
+  }
+
+  currentStage = 'restauration de la commission TEST'
+  await restorePartnerCommission(serviceClient, partnerCommissionRestorePending)
+  partnerCommissionRestorePending = null
+}
+
 async function testDirectStorageAccess(client, serviceClient, product, fixtures) {
   const uploadFileName = fixtures.uploadPath.split('/').pop()
   await expectDirectWriteDenied(
@@ -1180,6 +1438,18 @@ async function restorePartnerActive(serviceClient, partner) {
   report('Partenaire B réactivé', true)
 }
 
+async function restorePartnerCommission(serviceClient, partner) {
+  const { data, error } = await serviceClient
+    .from('partners')
+    .update({ commission_rate: partner.commissionRate })
+    .eq('id', partner.partnerId)
+    .eq('user_id', partner.userId)
+    .select('id')
+    .maybeSingle()
+  if (error || !data) throw safeError('impossible de restaurer la commission du partenaire TEST')
+  report('Commission du partenaire TEST restaurée', true)
+}
+
 async function expectRejectedCreate(vendor, name, overrides, expectedStatus, label) {
   const response = await vendorRequest(vendor, '/api/vendeur/products', {
     method: 'POST',
@@ -1457,6 +1727,8 @@ async function runTests(appValues, testValues) {
       partnerRestorePending = null
     }
   }
+
+  await testVendorOrdersAndPayouts(serviceClient, vendorA, vendorB, productA, productB, runId)
 }
 
 async function cleanup(appValues, testValues) {
@@ -1480,6 +1752,42 @@ async function cleanup(appValues, testValues) {
     } catch {
       console.error('CLEANUP FAIL: le partenaire B doit être réactivé manuellement.')
       failures.push('Restauration du partenaire suspendu')
+    }
+  }
+
+  if (partnerCommissionRestorePending) {
+    try {
+      await restorePartnerCommission(serviceClient, partnerCommissionRestorePending)
+      partnerCommissionRestorePending = null
+    } catch {
+      console.error('CLEANUP FAIL: la commission du partenaire A doit être restaurée manuellement.')
+      failures.push('Restauration de la commission partenaire')
+    }
+  }
+
+  const { data: matchingOrders, error: matchingOrdersError } = testOrderCodePrefix
+    ? await serviceClient
+      .from('orders')
+      .select('id')
+      .in('partner_id', partnerIds)
+      .like('jalims_code', `${testOrderCodePrefix}%`)
+    : { data: [], error: null }
+  if (matchingOrdersError) {
+    console.error('CLEANUP FAIL: les commandes TEST ne peuvent pas être localisées.')
+    failures.push('Recherche des commandes de test')
+  }
+  const orderIdsToDelete = (matchingOrders ?? []).map((order) => order.id)
+  if (orderIdsToDelete.length > 0) {
+    const { error } = await serviceClient
+      .from('orders')
+      .delete()
+      .in('partner_id', partnerIds)
+      .in('id', orderIdsToDelete)
+    if (error) {
+      console.error(`CLEANUP FAIL: ${orderIdsToDelete.length} commande(s) TEST n’ont pas pu être supprimées.`)
+      failures.push('Nettoyage des commandes de test')
+    } else {
+      console.log(`CLEANUP PASS: ${orderIdsToDelete.length} commande(s) TEST supprimée(s).`)
     }
   }
 
