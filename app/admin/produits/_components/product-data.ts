@@ -19,6 +19,7 @@ export type Product = {
   moq: number
   stock_status: string
   active: boolean
+  status: 'draft' | 'pending' | 'published' | 'rejected'
   featured: boolean
   origin: 'local' | 'import'
   local_stock: number
@@ -33,7 +34,7 @@ export type Product = {
   supplier_cost?: SupplierCost | null
 }
 
-export const PRODUCT_SELECT_COLUMNS = 'id, name, description, price, delivery_estimate, image_url, category, moq, stock_status, active, featured, origin, local_stock, city, delivery_delay, stock_updated_at, partner_id, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa'
+export const PRODUCT_SELECT_COLUMNS = 'id, name, description, price, delivery_estimate, image_url, category, moq, stock_status, active, status, featured, origin, local_stock, city, delivery_delay, stock_updated_at, partner_id, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa'
 
 export async function requestAdminProducts(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body: Record<string, unknown>) {
   try {

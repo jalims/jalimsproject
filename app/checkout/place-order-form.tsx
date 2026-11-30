@@ -31,6 +31,7 @@ export default function PlaceOrderForm({ productId, origin, quantity, pickupPoin
   const [deliveryNeighborhood, setDeliveryNeighborhood] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
+  const [productUnavailable, setProductUnavailable] = useState(false)
   const [createdOrderCode, setCreatedOrderCode] = useState('')
   const [termsAccepted, setTermsAccepted] = useState(false)
   const termsRef = useRef<HTMLDivElement>(null)
@@ -56,6 +57,7 @@ export default function PlaceOrderForm({ productId, origin, quantity, pickupPoin
 
     setSubmitting(true)
     setErrorMessage('')
+    setProductUnavailable(false)
     setCreatedOrderCode('')
 
     const { data, error } = await supabase.rpc('place_order', {
@@ -70,15 +72,20 @@ export default function PlaceOrderForm({ productId, origin, quantity, pickupPoin
     if (error) {
       logClientError('Order creation failed', error)
       const message = error.message
-      setErrorMessage(message.includes('delivery_region_required')
-        ? 'Veuillez choisir votre région de livraison.'
-        : message.includes('delivery_region_invalid')
-          ? 'La région choisie est invalide. Sélectionnez une région dans la liste.'
-          : message.includes('delivery_neighborhood_required')
-            ? 'Veuillez renseigner votre quartier ou zone de livraison.'
-            : message.includes('delivery_neighborhood_too_long')
-              ? 'Le quartier ou la zone ne doit pas dépasser 160 caractères.'
-              : 'La commande n’a pas pu être créée. Vérifiez vos informations et réessayez.')
+      if (message.includes('product_unavailable')) {
+        setProductUnavailable(true)
+        setErrorMessage('Ce produit n\u2019est plus disponible.')
+      } else {
+        setErrorMessage(message.includes('delivery_region_required')
+          ? 'Veuillez choisir votre région de livraison.'
+          : message.includes('delivery_region_invalid')
+            ? 'La région choisie est invalide. Sélectionnez une région dans la liste.'
+            : message.includes('delivery_neighborhood_required')
+              ? 'Veuillez renseigner votre quartier ou zone de livraison.'
+              : message.includes('delivery_neighborhood_too_long')
+                ? 'Le quartier ou la zone ne doit pas dépasser 160 caractères.'
+                : 'La commande n’a pas pu être créée. Vérifiez vos informations et réessayez.')
+      }
       setSubmitting(false)
       return
     }
@@ -222,13 +229,16 @@ export default function PlaceOrderForm({ productId, origin, quantity, pickupPoin
       )}
       {errorMessage && (
         <div className="admin-feedback error" role="alert">
-          {createdOrderCode
+          {productUnavailable
+            ? errorMessage
+            : createdOrderCode
             ? `Commande ${createdOrderCode} enregistrée, mais le paiement n’a pas pu démarrer : ${errorMessage}`
             : errorMessage}
+          {productUnavailable && <Link href="/">Retour au catalogue</Link>}
           {createdOrderCode && <Link href="/orders">Voir mes commandes</Link>}
         </div>
       )}
-      <button className="order-button checkout-confirm" type="submit" disabled={submitting || variantUnavailable || (origin !== 'local' && pickupPoints.length > 0 && !pickupPointId)}>
+      <button className="order-button checkout-confirm" type="submit" disabled={submitting || variantUnavailable || productUnavailable || (origin !== 'local' && pickupPoints.length > 0 && !pickupPointId)}>
         {submitting ? 'Ouverture du paiement...' : 'Confirmer ma commande'}
         {!submitting && <span aria-hidden="true">→</span>}
       </button>

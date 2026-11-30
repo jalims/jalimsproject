@@ -90,6 +90,8 @@ export default function ProductForm({ productId }: { productId?: string }) {
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(productId ?? null)
   const [editingActive, setEditingActive] = useState(true)
+  const [editingVendorProduct, setEditingVendorProduct] = useState(false)
+  const [editingProductStatus, setEditingProductStatus] = useState<Product['status'] | null>(null)
   const [imageFiles, setImageFiles] = useState<File[]>([])
   const [imagePreviews, setImagePreviews] = useState<{ file: File; url: string }[]>([])
   const [uploadRetryAvailable, setUploadRetryAvailable] = useState(false)
@@ -353,7 +355,9 @@ export default function ProductForm({ productId }: { productId?: string }) {
       ? (existingImages[0]?.image_url ?? fallbackImageUrl ?? null)
       : (fallbackImageUrl ?? null)
     let desiredActive = editingId
-      ? (editingActive || (submitAction === 'publish' && publishable))
+      ? (editingVendorProduct
+        ? editingActive
+        : editingActive || (submitAction === 'publish' && publishable))
       : submitAction === 'publish' && publishable
     const importBasePrice = form.origin === 'import' && form.importBasePrice.trim() !== '' ? Number(form.importBasePrice) : null
     const importBaseCurrency = form.origin === 'import' ? (form.importBaseCurrency === 'CNY' ? 'CNY' : 'FCFA') : null
@@ -723,6 +727,8 @@ export default function ProductForm({ productId }: { productId?: string }) {
 
   const populateProductForm = useCallback((product: Product, productId: string) => {
     setEditingActive(product.active)
+    setEditingVendorProduct(Boolean(product.partner_id))
+    setEditingProductStatus(product.status)
     setImageFiles([])
     setImagePreviews([])
     setUploadRetryAvailable(false)
@@ -773,6 +779,8 @@ export default function ProductForm({ productId }: { productId?: string }) {
       setProductLoadError('')
       setForm(emptyForm)
       setEditingActive(true)
+      setEditingVendorProduct(false)
+      setEditingProductStatus(null)
       setImageFiles([])
       setImagePreviews([])
       setUploadRetryAvailable(false)
@@ -886,8 +894,16 @@ export default function ProductForm({ productId }: { productId?: string }) {
           description="Renseignez les informations, les prix, le stock, les variantes et les photos."
           actions={(
             <div className="admin-ui-product-header-actions">
-              <Badge variant={editingId && editingActive ? 'success' : 'warning'}>
-                {editingId && editingActive ? 'En ligne' : 'Brouillon'}
+              <Badge variant={editingVendorProduct && editingProductStatus === 'pending'
+                ? 'warning'
+                : editingId && editingActive ? 'success' : 'warning'}>
+                {editingVendorProduct
+                  ? editingProductStatus === 'pending'
+                    ? 'En attente de validation'
+                    : editingProductStatus === 'rejected'
+                      ? 'Refusé'
+                      : editingActive ? 'Publié' : 'Brouillon'
+                  : editingId && editingActive ? 'En ligne' : 'Brouillon'}
               </Badge>
               {editingId && !productId && (
                 <Link className="admin-ui-product-edit-link" href={`/admin/produits/${encodeURIComponent(editingId)}`}>
@@ -936,7 +952,7 @@ export default function ProductForm({ productId }: { productId?: string }) {
               />
               <Select
                 label="Origine du produit"
-                disabled={saving}
+                disabled={saving || editingVendorProduct}
                 value={form.origin}
                 onChange={(event) => setForm({
                   ...form,
@@ -1098,7 +1114,7 @@ export default function ProductForm({ productId }: { productId?: string }) {
                   />
                   <Select
                     label="Partenaire"
-                    disabled={saving}
+                    disabled={saving || editingVendorProduct}
                     required
                     value={form.partnerId}
                     onChange={(event) => setForm({ ...form, partnerId: event.target.value })}
@@ -1389,7 +1405,17 @@ export default function ProductForm({ productId }: { productId?: string }) {
               <span>{canPublishWithImages ? '3 photos minimum atteintes' : `Encore ${3 - totalImageCount} photo(s) pour publier`}</span>
             </div>
             <div className="admin-ui-product-saveactions">
-              {editingId && editingActive ? (
+              {editingVendorProduct ? (
+                <Button
+                  type="submit"
+                  value="save"
+                  variant="outline"
+                  loading={saving}
+                  disabled={imageActionBusy !== null || existingImagesLoading}
+                >
+                  Enregistrer les modifications
+                </Button>
+              ) : editingId && editingActive ? (
                 <>
                   <Button
                     type="submit"

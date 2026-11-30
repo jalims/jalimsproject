@@ -21,13 +21,34 @@ import {
 type Partner = {
   id: string
   name: string
+  email: string | null
   whatsapp_phone: string
   city: string
+  commission_rate: number
+  auto_publish: boolean
   active: boolean
+  user_id: string | null
+  email_confirmed: boolean
   created_at: string
 }
 
-const emptyForm = { name: '', whatsapp_phone: '', city: '' }
+type PartnerForm = {
+  name: string
+  email: string
+  whatsapp_phone: string
+  city: string
+  commission_rate: string
+  auto_publish: boolean
+}
+
+const emptyForm: PartnerForm = {
+  name: '',
+  email: '',
+  whatsapp_phone: '',
+  city: '',
+  commission_rate: '10',
+  auto_publish: false,
+}
 const internationalPhonePattern = /^[1-9][0-9]{7,14}$/
 
 function isPartner(value: unknown): value is Partner {
@@ -35,9 +56,14 @@ function isPartner(value: unknown): value is Partner {
   const partner = value as Record<string, unknown>
   return typeof partner.id === 'string'
     && typeof partner.name === 'string'
+    && (typeof partner.email === 'string' || partner.email === null)
     && typeof partner.whatsapp_phone === 'string'
     && typeof partner.city === 'string'
+    && typeof partner.commission_rate === 'number'
+    && typeof partner.auto_publish === 'boolean'
     && typeof partner.active === 'boolean'
+    && (typeof partner.user_id === 'string' || partner.user_id === null)
+    && typeof partner.email_confirmed === 'boolean'
     && typeof partner.created_at === 'string'
 }
 
@@ -53,8 +79,10 @@ export default function AdminPartnersPage() {
   const [editingActive, setEditingActive] = useState(true)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
+  const [invitationError, setInvitationError] = useState('')
   const [toggleError, setToggleError] = useState('')
   const [updatingPartnerId, setUpdatingPartnerId] = useState('')
+  const [invitingPartnerId, setInvitingPartnerId] = useState('')
 
   const requestPartners = useCallback(async (method: 'GET' | 'POST' | 'PATCH', payload?: Record<string, unknown>) => {
     const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
@@ -88,32 +116,129 @@ export default function AdminPartnersPage() {
     return body as Record<string, unknown>
   }, [])
 
+  const fetchPartnerList = useCallback(async () => {
+    const body = await requestPartners('GET')
+    if (!Array.isArray(body.partners) || !body.partners.every(isPartner)) {
+      throw new Error('La liste des partenaires reçue est invalide.')
+    }
+    return body.partners
+  }, [requestPartners])
+
   const loadPartners = useCallback(async () => {
-    setListLoading(true)
-    setListError('')
     try {
-      const body = await requestPartners('GET')
-      if (!Array.isArray(body.partners)) throw new Error('La liste des partenaires reçue est invalide.')
-      setPartners(body.partners as Partner[])
+      setPartners(await fetchPartnerList())
+      setListError('')
     } catch (error) {
       logClientError('Admin partner list load failed', error)
       setListError(error instanceof Error ? error.message : 'Impossible de charger les partenaires.')
     } finally {
       setListLoading(false)
     }
-  }, [requestPartners])
+  }, [fetchPartnerList])
+
+  function retryLoadPartners() {
+    setListLoading(true)
+    setListError('')
+    void loadPartners()
+  }
 
   useEffect(() => {
-    if (!checking && hasSession && canAccessAdminPath(role, '/admin/partenaires')) {
-      void (async () => {
-        await loadPartners()
-      })()
+    if (checking || !hasSession || !canAccessAdminPath(role, '/admin/partenaires')) return
+
+    let active = true
+    fetchPartnerList()
+      .then((partnerList) => {
+        if (active) setPartners(partnerList)
+      })
+      .catch((error: unknown) => {
+        logClientError('Admin partner list load failed', error)
+        if (active) setListError(error instanceof Error ? error.message : 'Impossible de charger les partenaires.')
+      })
+      .finally(() => {
+        if (active) setListLoading(false)
+      })
+
+    return () => {
+      active = false
     }
-  }, [checking, hasSession, loadPartners, role])
+  }, [checking, fetchPartnerList, hasSession, role])
+
+  const editingPartner = partners.find((partner) => partner.id === editingId)
 
   function updatePartnerList(partner: Partner) {
     setPartners((current) => [...current.filter((item) => item.id !== partner.id), partner]
       .sort((left, right) => left.name.localeCompare(right.name)))
+  }
+
+  async function sendInvitation(partner: Partner, action: 'send' | 'copy') {
+    setInvitingPartnerId(partner.id)
+    setInvitationError('')
+    setToggleError('')
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError || !sessionData.session?.access_token) {
+        if (sessionError) logClientError('Admin partner invitation session read failed', sessionError)
+        throw new Error('Votre session administrateur a expiré. Reconnectez-vous puis réessayez.')
+      }
+
+      const response = await fetch('/api/admin/partners/invitation', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${sessionData.session.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ partnerId: partner.id, action }),
+      })
+      let body: unknown
+      try {
+        body = await response.json()
+      } catch {
+        throw new Error('La réponse du serveur est invalide.')
+      }
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        throw new Error('La réponse du serveur est invalide.')
+      }
+      if (!response.ok) {
+        const message = 'error' in body && typeof body.error === 'string' ? body.error : 'L’invitation a échoué.'
+        throw new Error(message)
+      }
+
+      if (action === 'copy') {
+        const actionLink = 'actionLink' in body && typeof body.actionLink === 'string'
+          ? body.actionLink
+          : ''
+        if (!actionLink) {
+          const message = 'message' in body && typeof body.message === 'string' ? body.message : ''
+          if (!message) throw new Error('Le lien n’a pas pu être généré.')
+          toast({ title: message, variant: 'success' })
+          await loadPartners()
+          return
+        }
+        try {
+          await navigator.clipboard.writeText(actionLink)
+          toast({
+            title: partner.email_confirmed
+              ? 'Lien de réinitialisation copié'
+              : 'Lien d’invitation copié',
+            variant: 'success',
+          })
+        } catch {
+          throw new Error('Le lien a été généré, mais n’a pas pu être copié. Autorisez l’accès au presse-papiers puis réessayez.')
+        }
+      } else {
+        const message = 'message' in body && typeof body.message === 'string'
+          ? body.message
+          : 'Invitation envoyée par e-mail.'
+        toast({ title: message, variant: 'success' })
+      }
+      await loadPartners()
+    } catch (error) {
+      logClientError('Admin partner invitation failed', error)
+      const message = error instanceof Error ? error.message : 'L’invitation a échoué.'
+      setInvitationError(message)
+    } finally {
+      setInvitingPartnerId('')
+    }
   }
 
   async function savePartner(event: FormEvent<HTMLFormElement>) {
@@ -124,8 +249,11 @@ export default function AdminPartnersPage() {
       const body = await requestPartners(editingId ? 'PATCH' : 'POST', {
         ...(editingId ? { id: editingId, active: editingActive } : {}),
         name: form.name.trim(),
+        email: form.email.trim(),
         whatsapp_phone: form.whatsapp_phone.trim(),
         city: form.city.trim(),
+        commission_rate: Number(form.commission_rate),
+        auto_publish: form.auto_publish,
       })
       if (!isPartner(body.partner)) throw new Error('La réponse du serveur ne contient pas le partenaire enregistré.')
       updatePartnerList(body.partner)
@@ -139,8 +267,7 @@ export default function AdminPartnersPage() {
       setForm(emptyForm)
     } catch (error) {
       logClientError('Admin partner save failed', error)
-      const message = error instanceof Error ? error.message : 'Le partenaire n’a pas pu être enregistré.'
-      setFormError(message)
+      setFormError(error instanceof Error ? error.message : 'Le partenaire n’a pas pu être enregistré.')
     } finally {
       setSaving(false)
     }
@@ -152,21 +279,17 @@ export default function AdminPartnersPage() {
     try {
       const body = await requestPartners('PATCH', {
         id: partner.id,
-        name: partner.name,
-        whatsapp_phone: partner.whatsapp_phone,
-        city: partner.city,
         active: !partner.active,
       })
       if (!isPartner(body.partner)) throw new Error('La réponse du serveur ne contient pas le partenaire modifié.')
       updatePartnerList(body.partner)
       toast({
-        title: body.partner.active ? 'Partenaire activé' : 'Partenaire désactivé',
+        title: body.partner.active ? 'Partenaire activé' : 'Partenaire suspendu',
         variant: 'success',
       })
     } catch (error) {
       logClientError('Admin partner activation update failed', error)
-      const message = error instanceof Error ? error.message : 'La modification du partenaire a échoué.'
-      setToggleError(message)
+      setToggleError(error instanceof Error ? error.message : 'La modification du partenaire a échoué.')
     } finally {
       setUpdatingPartnerId('')
     }
@@ -189,14 +312,14 @@ export default function AdminPartnersPage() {
       <div className="admin-shell">
         <PageHeader
           title="Partenaires"
-          description="Gérez les partenaires chargés des livraisons locales."
+          description="Gérez les fournisseurs et leurs accès à l’espace vendeur."
           actions={!listLoading && !listError
             ? <Badge variant="info">{partners.filter((partner) => partner.active).length} actifs</Badge>
             : undefined}
         />
         <Card
           title={editingId ? 'Modifier le partenaire' : 'Ajouter un partenaire'}
-          description="Coordonnées utilisées pour les livraisons locales."
+          description="Renseignez les coordonnées et les paramètres de publication."
         >
           <form onSubmit={savePartner}>
             <Input
@@ -204,7 +327,26 @@ export default function AdminPartnersPage() {
               required
               maxLength={120}
               value={form.name}
-              onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, name: value }))
+              }}
+              disabled={saving}
+            />
+            <Input
+              label="E-mail"
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+              value={form.email}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, email: value }))
+              }}
+              hint={editingPartner?.user_id
+                ? 'Modifier cette adresse ne change pas le compte Jalims déjà lié.'
+                : undefined}
               disabled={saving}
             />
             <Input
@@ -215,7 +357,10 @@ export default function AdminPartnersPage() {
               pattern={internationalPhonePattern.source}
               placeholder="221771234567"
               value={form.whatsapp_phone}
-              onChange={(event) => setForm((current) => ({ ...current, whatsapp_phone: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, whatsapp_phone: value }))
+              }}
               hint="Chiffres uniquement, avec l’indicatif pays. Ex. 221771234567."
               error={form.whatsapp_phone && !internationalPhonePattern.test(form.whatsapp_phone)
                 ? 'Saisissez 8 à 15 chiffres, sans signe ni espace, en commençant par un chiffre de 1 à 9.'
@@ -227,12 +372,37 @@ export default function AdminPartnersPage() {
               required
               maxLength={100}
               value={form.city}
-              onChange={(event) => setForm((current) => ({ ...current, city: event.target.value }))}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, city: value }))
+              }}
+              disabled={saving}
+            />
+            <Input
+              label="Taux de commission (%)"
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              required
+              value={form.commission_rate}
+              onChange={(event) => {
+                const value = event.currentTarget.value
+                setForm((current) => ({ ...current, commission_rate: value }))
+              }}
+              disabled={saving}
+            />
+            <Switch
+              label="Publication directe"
+              hint="Les produits soumis par ce partenaire seront publiés sans validation."
+              checked={form.auto_publish}
+              onCheckedChange={(auto_publish) => setForm((current) => ({ ...current, auto_publish }))}
               disabled={saving}
             />
             {editingId && (
               <Switch
                 label="Partenaire actif"
+                hint="Un partenaire suspendu ne peut plus accéder à son espace."
                 checked={editingActive}
                 onCheckedChange={setEditingActive}
                 disabled={saving}
@@ -263,6 +433,13 @@ export default function AdminPartnersPage() {
             )}
           </form>
         </Card>
+
+        {invitationError && (
+          <Card title="Invitation impossible">
+            <p role="alert">{invitationError}</p>
+          </Card>
+        )}
+
         {toggleError && (
           <Card title="Modification impossible">
             <p role="alert">{toggleError}</p>
@@ -273,7 +450,7 @@ export default function AdminPartnersPage() {
             <EmptyState
               title="La liste des partenaires est indisponible"
               description={listError}
-              action={<Button onClick={() => void loadPartners()}>Réessayer</Button>}
+              action={<Button onClick={retryLoadPartners}>Réessayer</Button>}
             />
           </Card>
         ) : listLoading ? (
@@ -290,35 +467,91 @@ export default function AdminPartnersPage() {
             />
           </Card>
         ) : (
-          <Card title="Partenaires configurés" description="Liste des partenaires de livraison locale.">
-            {partners.map((partner) => (
-              <Card
-                key={partner.id}
-                title={partner.name}
-                description={`${partner.city} · ${partner.whatsapp_phone}`}
-                actions={<Badge variant={partner.active ? 'success' : 'neutral'}>{partner.active ? 'Actif' : 'Désactivé'}</Badge>}
-              >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`Modifier ${partner.name}`}
-                  onClick={() => {
-                    setEditingId(partner.id)
-                    setEditingActive(partner.active)
-                    setForm({ name: partner.name, whatsapp_phone: partner.whatsapp_phone, city: partner.city })
-                    setFormError('')
-                  }}
+          <Card title="Partenaires configurés" description="Liste des fournisseurs disposant d’un accès vendeur.">
+            {partners.map((partner) => {
+              const isActiveAccount = partner.active && partner.user_id && partner.email_confirmed
+              const isInvited = partner.active && !isActiveAccount
+              const status = !partner.active ? 'Suspendu' : isActiveAccount ? 'Actif' : 'Invité'
+              const statusVariant = !partner.active ? 'neutral' : isActiveAccount ? 'success' : 'info'
+              const isBusy = invitingPartnerId === partner.id || Boolean(updatingPartnerId)
+              return (
+                <Card
+                  key={partner.id}
+                  title={partner.name}
+                  description={`${partner.email ?? 'E-mail à renseigner'} · ${partner.city} · ${partner.whatsapp_phone} · Commission ${partner.commission_rate}% · Publication directe ${partner.auto_publish ? 'oui' : 'non'}`}
+                  actions={<Badge variant={statusVariant}>{status}</Badge>}
                 >
-                  Modifier
-                </Button>
-                <Switch
-                  label={`Partenaire actif — ${partner.name}`}
-                  checked={partner.active}
-                  onCheckedChange={() => void togglePartner(partner)}
-                  disabled={Boolean(updatingPartnerId)}
-                />
-              </Card>
-            ))}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Modifier ${partner.name}`}
+                    onClick={() => {
+                      setEditingId(partner.id)
+                      setEditingActive(partner.active)
+                      setForm({
+                        name: partner.name,
+                        email: partner.email ?? '',
+                        whatsapp_phone: partner.whatsapp_phone,
+                        city: partner.city,
+                        commission_rate: String(partner.commission_rate),
+                        auto_publish: partner.auto_publish,
+                      })
+                      setFormError('')
+                    }}
+                  >
+                    Modifier
+                  </Button>
+                  {isInvited && !partner.user_id && (
+                    <Button
+                      size="sm"
+                      disabled={!partner.active || isBusy}
+                      loading={invitingPartnerId === partner.id}
+                      onClick={() => void sendInvitation(partner, 'send')}
+                    >
+                      Inviter par e-mail
+                    </Button>
+                  )}
+                  {isInvited && partner.user_id && (
+                    <Button
+                      size="sm"
+                      disabled={isBusy}
+                      loading={invitingPartnerId === partner.id}
+                      onClick={() => void sendInvitation(partner, 'send')}
+                    >
+                      Renvoyer l’invitation
+                    </Button>
+                  )}
+                  {isInvited && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy}
+                      loading={invitingPartnerId === partner.id}
+                      onClick={() => void sendInvitation(partner, 'copy')}
+                    >
+                      Copier le lien d’invitation
+                    </Button>
+                  )}
+                  {isActiveAccount && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isBusy}
+                      loading={invitingPartnerId === partner.id}
+                      onClick={() => void sendInvitation(partner, 'copy')}
+                    >
+                      Copier le lien de réinitialisation du mot de passe
+                    </Button>
+                  )}
+                  <Switch
+                    label={`Partenaire actif — ${partner.name}`}
+                    checked={partner.active}
+                    onCheckedChange={() => void togglePartner(partner)}
+                    disabled={Boolean(updatingPartnerId) || Boolean(invitingPartnerId)}
+                  />
+                </Card>
+              )
+            })}
           </Card>
         )}
       </div>

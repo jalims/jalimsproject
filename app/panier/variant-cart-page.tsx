@@ -62,6 +62,7 @@ export default function VariantCartPage() {
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [loadFailed, setLoadFailed] = useState(false)
+  const [productUnavailable, setProductUnavailable] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
   const [createdOrderCode, setCreatedOrderCode] = useState('')
 
@@ -71,6 +72,7 @@ export default function VariantCartPage() {
     async function loadCart() {
       setLoading(true)
       setLoadFailed(false)
+      setProductUnavailable(false)
       setErrorMessage('')
       try {
         const savedCart = readVariantCart()
@@ -81,7 +83,7 @@ export default function VariantCartPage() {
         }
 
         const [{ data: loadedProduct, error: productError }, { data: loadedVariants, error: variantsError }, { data: loadedAttributes, error: attributesError }, { data: loadedPickupPoints, error: pickupPointsError }, { data: settingsData }] = await Promise.all([
-          supabase.from('products').select('id, name, price, image_url, moq, active, origin, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa').eq('id', savedCart.productId).eq('active', true).maybeSingle(),
+          supabase.from('products').select('id, name, price, image_url, moq, active, origin, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa').eq('id', savedCart.productId).eq('status', 'published').eq('active', true).maybeSingle(),
           supabase.from('product_variants').select('id, product_id, attribute_values, stock, price_adjustment').in('id', savedCart.lines.map((line) => line.variantId)).eq('active', true),
           supabase.from('product_attributes').select('attribute_key, attribute_colors').eq('product_id', savedCart.productId).order('sort_order'),
           supabase.from('pickup_points').select('id, name, city').eq('active', true).order('city'),
@@ -89,11 +91,18 @@ export default function VariantCartPage() {
         ])
 
         if (!active) return
-        if (productError || variantsError || attributesError || pickupPointsError || !loadedProduct) {
+        if (productError || variantsError || attributesError || pickupPointsError) {
           const error = productError ?? variantsError ?? attributesError ?? pickupPointsError
           if (error) logClientError('Variant cart load failed', error)
           setErrorMessage('La connexion est lente ou coupée.')
           setLoadFailed(true)
+          setLoading(false)
+          return
+        }
+
+        if (!loadedProduct) {
+          setCart(savedCart)
+          setProductUnavailable(true)
           setLoading(false)
           return
         }
@@ -278,6 +287,12 @@ export default function VariantCartPage() {
 
         {loadFailed ? (
           <ConnectionError onRetry={() => setRetryCount((count) => count + 1)} />
+        ) : productUnavailable ? (
+          <section className="orders-state orders-empty">
+            <h2>Ce produit n&apos;est plus disponible</h2>
+            <p>Il a été retiré du catalogue ou mis en pause.</p>
+            <Link className="destination-action" href="/">Retour au catalogue</Link>
+          </section>
         ) : !cart || !product || cartLines.length === 0 ? (
           <section className="orders-state orders-empty">
             <h2>Votre panier est vide</h2>

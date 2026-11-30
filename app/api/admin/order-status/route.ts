@@ -34,7 +34,7 @@ export async function PATCH(request: Request) {
     const supabase = authorization.supabase
     const { data: order, error: orderError } = await supabase
       .from('orders')
-      .select('id, origin, status')
+      .select('id, origin, status, partner_payout_status')
       .eq('id', orderId)
       .maybeSingle()
 
@@ -50,11 +50,29 @@ export async function PATCH(request: Request) {
     }
 
     const previousStatus = typeof order.status === 'string' ? order.status : null
-    const { data: updatedOrder, error: updateError } = await supabase
-      .from('orders')
-      .update({ status })
-      .eq('id', orderId)
-      .eq('origin', order.origin)
+    if (!previousStatus) {
+      return NextResponse.json({ error: 'Le statut de la commande est invalide.' }, { status: 409 })
+    }
+
+    const clearPendingPayout = status === 'cancelled' && order.partner_payout_status === 'to_pay'
+    const updateRequest = clearPendingPayout
+      ? supabase
+        .from('orders')
+        .update({
+          status,
+          partner_payout_status: null,
+          partner_payout_due_at: null,
+        })
+        .eq('id', orderId)
+        .eq('origin', order.origin)
+        .eq('partner_payout_status', 'to_pay')
+      : supabase
+        .from('orders')
+        .update({ status })
+        .eq('id', orderId)
+        .eq('origin', order.origin)
+    const { data: updatedOrder, error: updateError } = await updateRequest
+      .eq('status', previousStatus)
       .select('id')
       .maybeSingle()
 
@@ -70,7 +88,7 @@ export async function PATCH(request: Request) {
       action: 'order_status_changed',
       targetType: 'order',
       targetId: orderId,
-      details: { previousStatus, newStatus: status },
+      details: { previousStatus, newStatus: status, pendingPartnerPayoutCleared: clearPendingPayout },
     })
 
     return NextResponse.json({ success: true })

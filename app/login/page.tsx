@@ -1,11 +1,12 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useRouter } from 'next/navigation'
 import { hasJalimsAdminAccess } from '../../lib/admin-access'
 import { getAuthErrorMessage } from '../../lib/user-facing-errors'
+import { syncVendorSession } from '../../lib/vendor-session-client'
 
 export default function Login() {
   const [fullName, setFullName] = useState('')
@@ -30,6 +31,39 @@ export default function Login() {
     const next = getDestination(false)
     return `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`
   }
+
+  useEffect(() => {
+    let active = true
+    const searchParams = new URLSearchParams(window.location.search)
+    const requestedPath = searchParams.get('next')
+    const forgotTimer = searchParams.get('forgot') === '1'
+      ? window.setTimeout(() => setForgotPassword(true), 0)
+      : undefined
+
+    if (requestedPath === '/vendeur') {
+      void (async () => {
+        const { data, error: sessionError } = await supabase.auth.getSession()
+        if (!active || sessionError || !data.session) return
+
+        setLoading(true)
+        try {
+          await syncVendorSession(data.session.access_token, data.session.refresh_token)
+          if (!active) return
+          router.replace('/vendeur')
+          router.refresh()
+        } catch (caughtError) {
+          if (active) setError(caughtError instanceof Error ? caughtError.message : 'Accès refusé.')
+        } finally {
+          if (active) setLoading(false)
+        }
+      })()
+    }
+
+    return () => {
+      active = false
+      if (forgotTimer !== undefined) window.clearTimeout(forgotTimer)
+    }
+  }, [router])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -82,7 +116,11 @@ export default function Login() {
           setNeedsConfirmation(true)
           setSuccess('Compte créé ! Un e-mail de confirmation vient de vous être envoyé. Cliquez sur le lien qu’il contient pour activer votre compte, puis connectez-vous.')
         } else {
-          router.replace(getDestination(hasJalimsAdminAccess(data.user)))
+          const destination = getDestination(hasJalimsAdminAccess(data.user))
+          if (destination === '/vendeur') {
+            await syncVendorSession(data.session.access_token, data.session.refresh_token)
+          }
+          router.replace(destination)
           router.refresh()
         }
       } else {
@@ -92,7 +130,11 @@ export default function Login() {
           throw error
         }
 
-        router.replace(getDestination(hasJalimsAdminAccess(data.user)))
+        const destination = getDestination(hasJalimsAdminAccess(data.user))
+        if (destination === '/vendeur') {
+          await syncVendorSession(data.session.access_token, data.session.refresh_token)
+        }
+        router.replace(destination)
         router.refresh()
       }
     } catch (caughtError) {

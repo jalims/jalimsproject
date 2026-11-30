@@ -21,6 +21,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
       .from('products')
       .select('id, name, description, price, delivery_estimate, image_url, category, moq, stock_status, active, origin, local_stock, city, delivery_delay, stock_updated_at, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa')
       .eq('id', id)
+      .eq('status', 'published')
       .eq('active', true)
       .maybeSingle(),
     supabase
@@ -38,6 +39,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
   if (!product) notFound()
   const deliveryEstimate = product.delivery_estimate?.trim()
   const hasLocalStock = hasFreshLocalStock(product)
+  const isLocalProduct = product.origin === 'local'
 
   const { data: productAttributes, error: attributesError } = await supabase
     .from('product_attributes')
@@ -105,7 +107,7 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
               stockUpdatedAt={product.stock_updated_at}
             />
             <p className="detail-price">{Number(displayedUnitPrice).toLocaleString('fr-FR')} <span>FCFA</span></p>
-            {!hasLocalStock && deliveryEstimate && (
+            {product.origin === 'import' && deliveryEstimate && (
               <p className="product-delivery-estimate">
                 <Truck aria-hidden="true" size={16} strokeWidth={1.8} />
                 <span>Délai de livraison estimé : <strong>{deliveryEstimate}</strong></span>
@@ -113,12 +115,14 @@ export default async function ProductPage({ params, searchParams }: ProductPageP
             )}
             <p className="detail-description">{product.description || (hasLocalStock
               ? 'Ce produit est disponible chez un partenaire local au Sénégal.'
-              : 'Commandez ce produit depuis la Chine. Jalims organise son acheminement et le dédouanement jusqu’à votre point de retrait au Sénégal.')}</p>
+              : isLocalProduct
+                ? 'Le stock local de ce produit doit être confirmé par le vendeur.'
+                : 'Commandez ce produit depuis la Chine. Jalims organise son acheminement et le dédouanement jusqu’à votre point de retrait au Sénégal.')}</p>
             <div className="product-specs">
               <span>Commande minimum</span><strong>{product.moq ?? 1} unité{(product.moq ?? 1) > 1 ? 's' : ''}</strong>
               <span>Disponibilité</span><strong>{isUnavailable ? 'Indisponible' : variantAttributes.length === 0 && product.stock_status === 'preorder' ? 'Sur commande' : 'Disponible'}</strong>
             </div>
-            {!hasLocalStock && (
+            {product.origin === 'import' && (
               <div className="delivery-note">
                 <span className="delivery-check" aria-hidden="true">✓</span>
                 <span><strong>Transport et dédouanement inclus dans l’accompagnement</strong><br />Le point et les délais de retrait seront confirmés avec vous.</span>

@@ -238,7 +238,30 @@ export async function PUT(request: Request) {
 
   try {
     const supabase = authorization.supabase
-    const partnerValidation = await validateActivePartner(supabase, product)
+    const { data: currentProduct, error: currentProductError } = await supabase
+      .from('products')
+      .select('partner_id, origin, status, active, local_stock, stock_updated_at')
+      .eq('id', id)
+      .maybeSingle()
+    if (currentProductError) {
+      console.error('[Admin products] Existing product lookup failed', currentProductError.message)
+      return NextResponse.json({ error: 'Impossible de vérifier le produit à modifier.' }, { status: 500 })
+    }
+    if (!currentProduct) return NextResponse.json({ error: 'Ce produit n’existe plus.' }, { status: 404 })
+
+    const isVendorProduct = currentProduct.partner_id !== null
+    const productToSave: ProductInput = isVendorProduct
+      ? {
+          ...product,
+          partner_id: currentProduct.partner_id,
+          origin: currentProduct.origin,
+          active: currentProduct.active,
+        }
+      : product
+
+    const partnerValidation = isVendorProduct
+      ? { valid: true, failed: false }
+      : await validateActivePartner(supabase, productToSave)
     if (partnerValidation.failed) {
       return NextResponse.json({ error: 'Impossible de vérifier le partenaire sélectionné.' }, { status: 500 })
     }
@@ -248,8 +271,12 @@ export async function PUT(request: Request) {
     const { data, error } = await supabase
       .from('products')
       .update({
-        ...product,
-        stock_updated_at: product.origin === 'local' ? new Date().toISOString() : null,
+        ...productToSave,
+        stock_updated_at: productToSave.origin === 'local'
+          ? Number(productToSave.local_stock) !== Number(currentProduct.local_stock)
+            ? new Date().toISOString()
+            : currentProduct.stock_updated_at
+          : null,
       })
       .eq('id', id)
       .select('id')

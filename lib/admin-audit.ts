@@ -13,7 +13,7 @@ export async function writeAdminAuditLog(
     targetId: string | null
     details?: AuditDetails
   },
-) {
+): Promise<boolean> {
   try {
     const { error } = await supabase.from('admin_audit_log').insert({
       actor_user_id: entry.actorUserId,
@@ -25,9 +25,12 @@ export async function writeAdminAuditLog(
     })
     if (error) {
       console.error('[Admin audit] Log write failed', error.message)
+      return false
     }
+    return true
   } catch {
     console.error('[Admin audit] Log write failed')
+    return false
   }
 }
 

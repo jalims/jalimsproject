@@ -2,6 +2,7 @@
 
 import {
   Bell,
+  CircleDollarSign,
   ChartNoAxesColumnIncreasing,
   ChevronDown,
   CircleUserRound,
@@ -12,6 +13,7 @@ import {
   MapPin,
   Menu,
   Package,
+  PackageCheck,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
@@ -46,6 +48,10 @@ type SearchTarget = {
   href: string
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 const navigationSections: { label: string; items: NavigationItem[] }[] = [
   {
     label: 'Pilotage',
@@ -58,6 +64,8 @@ const navigationSections: { label: string; items: NavigationItem[] }[] = [
     label: 'Ventes',
     items: [
       { href: '/admin/commandes', label: 'Commandes', Icon: Truck },
+      { href: '/admin/livraisons-a-confirmer', label: 'Livraisons à confirmer', Icon: PackageCheck },
+      { href: '/admin/reversements', label: 'Reversements', Icon: CircleDollarSign },
       { href: '/admin/clients', label: 'Clients', Icon: Users },
       { href: '/admin/demandes', label: 'Demandes clients', Icon: MessageSquareText },
     ],
@@ -66,6 +74,7 @@ const navigationSections: { label: string; items: NavigationItem[] }[] = [
     label: 'Catalogue',
     items: [
       { href: '/admin/produits', label: 'Produits', Icon: Package },
+      { href: '/admin/produits-en-attente', label: 'Produits en attente', Icon: PackageCheck },
       { href: '/admin/importer', label: 'Importer', Icon: Upload },
       { href: '/admin/partenaires', label: 'Partenaires', Icon: Handshake },
       { href: '/admin/retraits', label: 'Points de retrait', Icon: MapPin },
@@ -106,6 +115,11 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const { email: adminEmail, role: staffRole, loading: roleLoading, error: roleError } = useAdminSession()
   const [notificationCount, setNotificationCount] = useState<number | null>(null)
   const [notificationError, setNotificationError] = useState('')
+  const [pendingVendorProductCount, setPendingVendorProductCount] = useState<number | null>(null)
+  const [pendingVendorProductError, setPendingVendorProductError] = useState<string | null>(null)
+  const [pendingVendorDeliveryCount, setPendingVendorDeliveryCount] = useState<number | null>(null)
+  const [pendingVendorPayoutCount, setPendingVendorPayoutCount] = useState<number | null>(null)
+  const [vendorOperationsCountError, setVendorOperationsCountError] = useState<string | null>(null)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
   const mobileMenuButtonRef = useRef<HTMLButtonElement>(null)
@@ -162,6 +176,91 @@ export default function AdminShell({ children }: { children: ReactNode }) {
 
     void loadRequestCount()
   }, [pathname, staffRole])
+
+  useEffect(() => {
+    if (staffRole !== 'owner' && staffRole !== 'admin') {
+      return
+    }
+
+    let active = true
+    async function loadPendingVendorProductCount() {
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        if (error) throw error
+        const token = data.session?.access_token
+        if (!token) throw new Error('Session d’administration absente.')
+
+        const response = await fetch('/api/admin/vendor-products?mode=count', {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        })
+        const body: unknown = await response.json()
+        if (!response.ok) throw new Error('Impossible de charger le compteur des produits en attente.')
+        if (!isRecord(body) || typeof body.count !== 'number' || !Number.isFinite(body.count)) {
+          throw new Error('Réponse invalide du compteur des produits en attente.')
+        }
+        if (active) {
+          setPendingVendorProductCount(body.count)
+          setPendingVendorProductError(null)
+        }
+      } catch (error) {
+        logClientError('Admin pending vendor product count', error)
+        if (active) setPendingVendorProductError('Compteur des produits en attente indisponible.')
+      }
+    }
+
+    void loadPendingVendorProductCount()
+    return () => {
+      active = false
+    }
+  }, [staffRole])
+
+  useEffect(() => {
+    if (staffRole !== 'owner' && staffRole !== 'admin') return
+
+    let active = true
+    async function loadVendorOperationCounts() {
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        if (error) throw error
+        const token = data.session?.access_token
+        if (!token) throw new Error('Session d’administration absente.')
+
+        const headers = { Authorization: `Bearer ${token}` }
+        const [deliveriesResponse, payoutsResponse] = await Promise.all([
+          fetch('/api/admin/vendor-deliveries?mode=count', { headers, cache: 'no-store' }),
+          fetch('/api/admin/vendor-payouts?mode=count', { headers, cache: 'no-store' }),
+        ])
+        const [deliveriesBody, payoutsBody]: unknown[] = await Promise.all([
+          deliveriesResponse.json(),
+          payoutsResponse.json(),
+        ])
+        if (!deliveriesResponse.ok || !payoutsResponse.ok) {
+          throw new Error('Impossible de charger les compteurs vendeur.')
+        }
+        if (
+          !isRecord(deliveriesBody) || typeof deliveriesBody.count !== 'number'
+          || !isRecord(payoutsBody) || typeof payoutsBody.count !== 'number'
+          || !Number.isFinite(deliveriesBody.count) || !Number.isFinite(payoutsBody.count)
+        ) {
+          throw new Error('Réponse invalide des compteurs vendeur.')
+        }
+        if (active) {
+          setPendingVendorDeliveryCount(deliveriesBody.count)
+          setPendingVendorPayoutCount(payoutsBody.count)
+          setVendorOperationsCountError(null)
+        }
+      } catch (error) {
+        logClientError('Admin vendor operation counts', error)
+        if (active) setVendorOperationsCountError('Compteurs des livraisons ou reversements indisponibles.')
+      }
+    }
+
+    void loadVendorOperationCounts()
+    return () => {
+      active = false
+    }
+  }, [staffRole])
 
   useEffect(() => {
     if (!mobileSidebarOpen) {
@@ -300,6 +399,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
               {section.items.map(({ href, label, Icon }) => {
                 const isActive = pathname === href
                   || (href === '/admin/produits' && pathname.startsWith('/admin/produits/'))
+                  || (href === '/admin/produits-en-attente' && pathname.startsWith('/admin/produits-en-attente/'))
                 return (
                   <Link
                     className={`admin-nav-link${isActive ? ' is-active' : ''}`}
@@ -315,6 +415,27 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                     {href === '/admin/demandes' && notificationCount !== null && notificationCount > 0 && (
                       <span className="admin-nav-count" aria-label={`${notificationCount} nouvelles demandes`}>
                         {notificationCount}
+                      </span>
+                    )}
+                    {href === '/admin/livraisons-a-confirmer'
+                      && pendingVendorDeliveryCount !== null
+                      && pendingVendorDeliveryCount > 0 && (
+                      <span className="admin-nav-count" aria-label={`${pendingVendorDeliveryCount} livraisons à confirmer`}>
+                        {pendingVendorDeliveryCount}
+                      </span>
+                    )}
+                    {href === '/admin/reversements'
+                      && pendingVendorPayoutCount !== null
+                      && pendingVendorPayoutCount > 0 && (
+                      <span className="admin-nav-count" aria-label={`${pendingVendorPayoutCount} commandes à reverser`}>
+                        {pendingVendorPayoutCount}
+                      </span>
+                    )}
+                    {href === '/admin/produits-en-attente'
+                      && pendingVendorProductCount !== null
+                      && pendingVendorProductCount > 0 && (
+                      <span className="admin-nav-count" aria-label={`${pendingVendorProductCount} produits en attente`}>
+                        {pendingVendorProductCount}
                       </span>
                     )}
                   </Link>
@@ -420,10 +541,17 @@ export default function AdminShell({ children }: { children: ReactNode }) {
           {roleError && <p className="admin-shell-alert" role="alert">{roleError}</p>}
           {signOutError && <p className="admin-shell-alert" role="alert">{signOutError}</p>}
           {notificationError && <p className="admin-shell-alert" role="alert">{notificationError}</p>}
+          {vendorOperationsCountError && <p className="admin-shell-alert" role="alert">{vendorOperationsCountError}</p>}
           <AdminDashboardProvider
             newRequestCount={notificationCount}
             newRequestError={notificationError || null}
             updateNewRequestCount={setNotificationCount}
+            pendingVendorProductCount={pendingVendorProductCount}
+            pendingVendorProductError={pendingVendorProductError}
+            updatePendingVendorProductCount={setPendingVendorProductCount}
+            pendingVendorDeliveryCount={pendingVendorDeliveryCount}
+            pendingVendorPayoutCount={pendingVendorPayoutCount}
+            vendorOperationsCountError={vendorOperationsCountError}
           >
             {children}
           </AdminDashboardProvider>
