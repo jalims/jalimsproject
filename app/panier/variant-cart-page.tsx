@@ -81,7 +81,7 @@ export default function VariantCartPage() {
         }
 
         const [{ data: loadedProduct, error: productError }, { data: loadedVariants, error: variantsError }, { data: loadedAttributes, error: attributesError }, { data: loadedPickupPoints, error: pickupPointsError }, { data: settingsData }] = await Promise.all([
-          supabase.from('products').select('id, name, price, image_url, moq, active, origin, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa').eq('id', savedCart.productId).eq('active', true).maybeSingle(),
+          supabase.from('products').select('id, name, price, image_url, moq, active, origin, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa').eq('id', savedCart.productId).eq('status', 'published').eq('active', true).maybeSingle(),
           supabase.from('product_variants').select('id, product_id, attribute_values, stock, price_adjustment').in('id', savedCart.lines.map((line) => line.variantId)).eq('active', true),
           supabase.from('product_attributes').select('attribute_key, attribute_colors').eq('product_id', savedCart.productId).order('sort_order'),
           supabase.from('pickup_points').select('id, name, city').eq('active', true).order('city'),

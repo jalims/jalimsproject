@@ -20,6 +20,7 @@ export default async function CheckoutPage({ searchParams }: CheckoutPageProps) 
       .from('products')
       .select('id, name, price, image_url, category, moq, active, origin, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa')
       .eq('id', productId)
+      .eq('status', 'published')
       .eq('active', true)
       .maybeSingle(),
     supabase

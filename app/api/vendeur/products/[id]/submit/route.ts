@@ -56,6 +56,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
         status: nextStatus,
         active: autoPublish,
         rejection_reason: null,
+        submitted_at: new Date().toISOString(),
       })
       .eq('id', id)
       .eq('partner_id', authorization.partner.id)

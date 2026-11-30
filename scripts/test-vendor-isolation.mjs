@@ -716,6 +716,27 @@ async function runDirectSupabaseAccessTests(serviceClient, vendorA, productA, pr
   const client = vendorA.directClient
   const productPrefix = testProductPrefix
 
+  const publishRpc = await client.rpc('admin_publish_vendor_product', {
+    p_product_id: productA.id,
+    p_actor_user_id: vendorA.userId,
+  })
+  report(
+    'Accès direct A : RPC de publication réservé au serveur',
+    Boolean(publishRpc.error) && publishRpc.error.code === '42501',
+    publishRpc.error ? `code ${safeSupabaseCode(publishRpc.error)}` : 'appel autorisé',
+  )
+
+  const rejectRpc = await client.rpc('admin_reject_vendor_product', {
+    p_product_id: productA.id,
+    p_actor_user_id: vendorA.userId,
+    p_reason: 'Tentative de test vendeur',
+  })
+  report(
+    'Accès direct A : RPC de refus réservé au serveur',
+    Boolean(rejectRpc.error) && rejectRpc.error.code === '42501',
+    rejectRpc.error ? `code ${safeSupabaseCode(rejectRpc.error)}` : 'appel autorisé',
+  )
+
   let partnerRead
   try {
     partnerRead = await client.from('partners').select('id').eq('id', vendorA.partnerId).maybeSingle()
@@ -815,6 +836,48 @@ async function runDirectSupabaseAccessTests(serviceClient, vendorA, productA, pr
   await testDirectPartnerAccess(client, serviceClient, vendorA)
   await testDirectOrderAccess(client, vendorA)
   await testDirectStorageAccess(client, serviceClient, productA, fixtures)
+}
+
+async function testVendorStockConfirmation(serviceClient, vendorA, productA, productB) {
+  currentStage = 'confirmation du stock vendeur'
+  const staleTimestamp = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString()
+  const { data: agedProduct, error: agingError } = await serviceClient
+    .from('products')
+    .update({ stock_updated_at: staleTimestamp })
+    .eq('id', productA.id)
+    .eq('partner_id', vendorA.partnerId)
+    .select('id, status')
+    .maybeSingle()
+  if (agingError || !agedProduct) throw safeError('préparation de la date de stock vendeur impossible')
+
+  const ownResponse = await vendorRequest(
+    vendorA,
+    `/api/vendeur/products/${productA.id}/confirm-stock`,
+    { method: 'POST', testName: 'Le vendeur A confirme le stock de son produit' },
+  )
+  assertStatus('Le vendeur A confirme le stock de son produit', ownResponse, [200])
+
+  const { data: confirmedProduct, error: confirmationReadError } = await serviceClient
+    .from('products')
+    .select('status, stock_updated_at')
+    .eq('id', productA.id)
+    .eq('partner_id', vendorA.partnerId)
+    .maybeSingle()
+  if (confirmationReadError || !confirmedProduct) {
+    throw safeError('vérification de la confirmation du stock impossible')
+  }
+  report(
+    'La confirmation actualise la date sans changer le statut',
+    confirmedProduct.status === agedProduct.status
+      && Date.parse(confirmedProduct.stock_updated_at) > Date.parse(staleTimestamp),
+  )
+
+  const foreignResponse = await vendorRequest(
+    vendorA,
+    `/api/vendeur/products/${productB.id}/confirm-stock`,
+    { method: 'POST', testName: 'Le vendeur A ne confirme pas le stock du produit B' },
+  )
+  assertStatus('Le vendeur A ne confirme pas le stock du produit B', foreignResponse, [404])
 }
 
 async function requestPhotoUploadTicket(vendor, productId, options) {
@@ -1200,6 +1263,39 @@ async function runTests(appValues, testValues) {
   currentStage = 'création des brouillons de test'
   const productA = await createDraft(vendorA, `${testProductPrefix}-A`)
   const productB = await createDraft(vendorB, `${testProductPrefix}-B`)
+  await testVendorStockConfirmation(serviceClient, vendorA, productA, productB)
+
+  currentStage = 'vérification du refus des routes de validation admin'
+  const adminReviewHeaders = { Authorization: `Bearer ${vendorA.accessToken}` }
+  const adminReviewList = await vendorRequest(vendorA, '/api/admin/vendor-products', {
+    method: 'GET',
+    headers: adminReviewHeaders,
+    testName: 'Le vendeur A ne peut pas lister les produits en attente admin',
+  })
+  assertStatus('Le vendeur A ne peut pas lister les produits en attente admin', adminReviewList, [403])
+
+  const adminReviewDetail = await vendorRequest(vendorA, `/api/admin/vendor-products/${productA.id}`, {
+    method: 'GET',
+    headers: adminReviewHeaders,
+    testName: 'Le vendeur A ne peut pas consulter le détail admin',
+  })
+  assertStatus('Le vendeur A ne peut pas consulter le détail admin', adminReviewDetail, [403])
+
+  const adminReviewPublish = await vendorRequest(vendorA, `/api/admin/vendor-products/${productA.id}/publish`, {
+    method: 'POST',
+    headers: adminReviewHeaders,
+    testName: 'Le vendeur A ne peut pas publier via la route admin',
+  })
+  assertStatus('Le vendeur A ne peut pas publier via la route admin', adminReviewPublish, [403])
+
+  const adminReviewReject = await vendorRequest(vendorA, `/api/admin/vendor-products/${productA.id}/reject`, {
+    method: 'POST',
+    headers: { ...adminReviewHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason: 'Tentative de test vendeur' }),
+    testName: 'Le vendeur A ne peut pas refuser via la route admin',
+  })
+  assertStatus('Le vendeur A ne peut pas refuser via la route admin', adminReviewReject, [403])
+
   const { data: createdRows, error: createdRowsError } = await serviceClient
     .from('products')
     .select('id, partner_id, origin, status, active')

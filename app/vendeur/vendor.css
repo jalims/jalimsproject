@@ -360,6 +360,13 @@
   font-size: 0.85rem;
 }
 
+.vendor-stock-warning {
+  margin: 0.35rem 0 0;
+  color: #ffb15e;
+  font-size: 0.85rem;
+  font-weight: 750;
+}
+
 .vendor-rejection-reason {
   margin: 0.5rem 0 0;
   color: #ffd0d0;

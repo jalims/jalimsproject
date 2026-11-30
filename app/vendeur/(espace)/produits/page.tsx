@@ -3,6 +3,7 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { isLocalStockWarning } from '../../../../lib/product-origin'
 import { requestVendorApi, VendorApiError } from './api'
 import type { VendorProduct } from './types'
 
@@ -63,6 +64,23 @@ export default function VendorProductsPage() {
     }
   }
 
+  async function confirmStock(product: VendorProduct) {
+    setBusyProductId(product.id)
+    setError('')
+    try {
+      const result = await requestVendorApi<{
+        product: Pick<VendorProduct, 'id' | 'status' | 'stock_updated_at'>
+      }>(`/api/vendeur/products/${product.id}/confirm-stock`, { method: 'POST' })
+      setProducts((current) => current.map((item) => item.id === product.id
+        ? { ...item, stock_updated_at: result.product.stock_updated_at }
+        : item))
+    } catch (confirmError) {
+      setError(confirmError instanceof Error ? confirmError.message : 'La confirmation du stock a échoué.')
+    } finally {
+      setBusyProductId(null)
+    }
+  }
+
   return (
     <main className="vendor-main vendor-products-page">
       <div className="vendor-page-heading">
@@ -92,6 +110,11 @@ export default function VendorProductsPage() {
         <div className="vendor-product-list">
           {products.map((product) => {
             const status = getStatus(product)
+            const needsStockConfirmation = product.local_stock > 0 && isLocalStockWarning({
+              origin: 'local',
+              local_stock: product.local_stock,
+              stock_updated_at: product.stock_updated_at,
+            })
             return (
               <article className="vendor-product-card" key={product.id}>
                 <Link
@@ -121,6 +144,9 @@ export default function VendorProductsPage() {
                       {new Intl.NumberFormat('fr-FR').format(Number(product.price))} FCFA
                     </p>
                     <p className="vendor-product-stock">Stock : {product.local_stock}</p>
+                    {needsStockConfirmation && (
+                      <p className="vendor-stock-warning" role="status">Stock à confirmer</p>
+                    )}
                     {product.status === 'rejected' && product.rejection_reason && (
                       <p className="vendor-rejection-reason">
                         Motif : {product.rejection_reason}
@@ -128,6 +154,16 @@ export default function VendorProductsPage() {
                     )}
                   </div>
                 </Link>
+                {needsStockConfirmation && product.status !== 'pending' && (
+                  <button
+                    className="vendor-outline-button vendor-product-toggle"
+                    type="button"
+                    onClick={() => void confirmStock(product)}
+                    disabled={busyProductId === product.id}
+                  >
+                    {busyProductId === product.id ? 'Confirmation…' : 'Confirmer mon stock'}
+                  </button>
+                )}
                 {product.status === 'published' && (
                   <button
                     className="vendor-outline-button vendor-product-toggle"

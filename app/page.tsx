@@ -198,6 +198,7 @@ function HomeContent() {
           supabase
             .from('products')
             .select('id, name, price, image_url, category, moq, stock_status, active, featured, origin, local_stock, city, delivery_delay, stock_updated_at, import_base_price, import_base_currency, import_weight_kg, import_other_fees_fcfa')
+            .eq('status', 'published')
             .eq('active', true),
           supabase.from('homepage_content').select('*').eq('id', 1).maybeSingle(),
           supabase.from('app_settings').select('transport_price_per_kg_fcfa, commission_percent, customs_percent, cny_to_fcfa_rate').eq('id', 1).maybeSingle(),
